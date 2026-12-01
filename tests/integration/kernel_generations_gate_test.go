@@ -175,33 +175,40 @@ func TestGenerationGateWorkflow(t *testing.T) {
 	if !strings.Contains(strings.Join(job.Needs, ","), "ima-kernel") {
 		t.Fatal("strict gate must use the built IMA kernels")
 	}
-	regenerated, ranVM, retained, checkedOracles := false, false, false, false
+	checkedInputs, ranVM, ranDaemon, retained, checkedOracles := false, false, false, false, false
 	for _, step := range job.Steps {
 		if strings.Contains(step.Run, "go generate ./internal/ebpf") {
-			regenerated = true
+			t.Fatal("strict VM job must use the checked-in BPF inputs")
 		}
+		checkedInputs = checkedInputs || (step.Run == checkReleaseBPFInputs && step.If == "")
 		if strings.Contains(step.Run, "-run '^(TestGenerationGate|TestVM)'") {
 			checkedOracles = true
 		}
 		if strings.Contains(step.Run, "bash tests/integration/run-kernel-generations.sh") {
-			if !regenerated || strings.Contains(step.Run, "--build-only") || step.If != "" {
-				t.Fatal("strict VM evidence must be unconditional, regenerated, and not compile-only")
+			if !checkedInputs || strings.Contains(step.Run, "--build-only") || step.If != "" {
+				t.Fatal("strict VM execution must be unconditional and use verified release inputs")
 			}
 			if !strings.Contains(step.Env["KERNEL"], "/kernel-out/vmlinuz") || !strings.Contains(step.Env["EXPECT_KERNEL_MINOR"], "matrix.minor") {
 				t.Fatal("strict VM must use and verify requested kernel")
 			}
 			ranVM = true
 		}
+		if strings.Contains(step.Run, "bash tests/integration/run-generation-daemon.sh") {
+			if !checkedInputs || strings.Contains(step.Run, "--build-only") || step.If != "" {
+				t.Fatal("generation daemon VM execution must be unconditional and use verified release inputs")
+			}
+			ranDaemon = true
+		}
 		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.If == "always()" {
 			retained = strings.Contains(step.With.Path, "tests/integration/artifacts/generations.*/*.log") &&
 				strings.Contains(step.With.Path, "tests/integration/artifacts/generations.*/generations-status.txt")
 		}
 	}
-	if !ranVM || !retained || !checkedOracles {
+	if !ranVM || !ranDaemon || !retained || !checkedOracles {
 		t.Fatal("must run strict VM suite, check oracles offline and retain evidence on failure")
 	}
 	for _, event := range []string{"push", "pull_request"} {
-		for _, path := range []string{"tests/integration/run-kernel-generations.sh", "tests/integration/run-vm.sh", "tests/integration/workflow_test.go"} {
+		for _, path := range []string{"tests/integration/run-kernel-generations.sh", "tests/integration/run-vm.sh", "tests/integration/check-release-bpf-inputs.sh", "tests/integration/workflow_test.go"} {
 			if !strings.Contains(strings.Join(workflow.On[event].Paths, ","), path) {
 				t.Fatalf("%s doesn't trigger gate changes to %s", event, path)
 			}

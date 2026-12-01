@@ -207,7 +207,7 @@ reload, userspace evaluation and kernel publication form an atomic transaction.
 The broad LSM suites can skip on incompatible BTF or missing optional features;
 their successful exit is **not** generation verifier/outcome proof. The separate
 `kernel-generations-strict` job in `.github/workflows/lsm-test.yml` uses the built
-IMA kernels **6.1.188 and 6.18.53**, regenerates BPF, and runs
+IMA kernels **6.1.188 and 6.18.53**, verifies the checked-in BPF inputs, and runs
 `tests/integration/run-kernel-generations.sh`. No matrix entry allows failure.
 The runner requires `WARMOR_REQUIRE_BPF_LSM=1`, `WARMOR_REQUIRE_IMA=1`, a guest
 fixture verifying those flags and the actual requested kernel minor, and exactly

@@ -41,14 +41,15 @@ func TestSupervisedHostWorkflowIsSeparateRequiredVMMatrix(t *testing.T) {
 			t.Fatal("missing trigger", event)
 		}
 	}
-	var generated, ran, retained bool
+	var checkedInputs, ran, retained bool
 	for _, step := range job.Steps {
 		if strings.Contains(step.Run, "go generate ./internal/ebpf") {
-			generated = true
+			t.Fatal("supervised Host job must use the checked-in BPF inputs")
 		}
+		checkedInputs = checkedInputs || (step.Run == checkReleaseBPFInputs && step.If == "")
 		if strings.Contains(step.Run, "bash tests/integration/run-outcomes.sh") {
-			if !generated || strings.Contains(step.Run, "--build-only") || !strings.Contains(step.Run, "--policy-host") || !strings.Contains(step.Run, "--atomic-generations") {
-				t.Fatal("VM execution must follow generation with explicit modes")
+			if !checkedInputs || step.If != "" || strings.Contains(step.Run, "--build-only") || !strings.Contains(step.Run, "--policy-host") || !strings.Contains(step.Run, "--atomic-generations") {
+				t.Fatal("VM execution must follow the checked-in BPF input check and use explicit modes")
 			}
 			ran = true
 		}
