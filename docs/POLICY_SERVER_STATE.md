@@ -117,11 +117,16 @@ heartbeats every 30 seconds. Compare request p95/p99 with the time from the
 scheduled burst start to completion: the latter includes delays from previous
 bursts. The test reports throughput and errors and reopens the durable snapshot
 to verify that every agent's final-round acknowledgement survived a clean
-close. Compare the figures with the deployment's latency budget. This exercise
-covers heartbeat traffic only, using a shared client connection pool and the
-production authentication handler. It skips registration traffic, signature
-verification, and per-agent network behavior. Deployment qualification also
-requires policy fetches, management traffic, a soak, and recovery on the target
+close. Compare the figures with the deployment's latency budget. The test uses a
+shared client connection pool and the production authentication handler. By
+default it sends only heartbeats. Use `-fleet-mixed-every=N` to add one policy
+lookup, one WASM download, and one administrative agent-list request alongside
+every Nth heartbeat burst.
+The test checks the assignment identity, downloaded bytes, and agent-list
+response and reports separate latency and error totals for each request type.
+These are read requests against a fixed assignment. Deployment qualification
+also requires per-agent network behavior, registration, signature verification,
+management writes, rollout transitions, a soak, and recovery on the target
 topology.
 
 One local WSL2/ext4 run with 1,000 agents, four compiled fixture revisions
