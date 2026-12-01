@@ -16,6 +16,64 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const checkReleaseBPFInputs = `bash tests/integration/check-release-bpf-inputs.sh "$GITHUB_SHA"`
+
+func TestReleaseBPFInputCheckRejectsChangedCheckout(t *testing.T) {
+	checker, err := filepath.Abs("check-release-bpf-inputs.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"clean", "wrong revision", "modified object", "staged binding", "ignored object", "untracked binding"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			git := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir = dir
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			write := func(path, contents string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, path), []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git("init", "-q")
+			if err := os.MkdirAll(filepath.Join(dir, "internal/ebpf"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write(".gitignore", "*.o\n")
+			write("internal/ebpf/test_bpfel.o", "fixture content")
+			write("internal/ebpf/test_bpfel.go", "package ebpf\n")
+			git("add", "-f", ".gitignore", "internal/ebpf")
+			git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+			revision := git("rev-parse", "HEAD")
+			switch scenario {
+			case "wrong revision":
+				revision = strings.Repeat("0", len(revision))
+			case "modified object":
+				write("internal/ebpf/test_bpfel.o", "modified fixture content")
+			case "staged binding":
+				git("rm", "internal/ebpf/test_bpfel.go")
+			case "ignored object":
+				write("internal/ebpf/extra_bpfel.o", "ignored fixture content")
+			case "untracked binding":
+				write("internal/ebpf/extra_bpfel.go", "package ebpf\n")
+			}
+			cmd := exec.Command("bash", checker, revision)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (scenario == "clean") {
+				t.Fatalf("check returned %v: %s", err, out)
+			}
+		})
+	}
+}
+
 func TestOutcomeWorkflow(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/enforcement-outcomes.yml")
 	if err != nil {
@@ -54,14 +112,15 @@ func TestOutcomeWorkflow(t *testing.T) {
 	if !ok || job.Continue {
 		t.Fatal("outcomes job is missing or allowed to fail")
 	}
-	var regenerate, runVM, retain bool
+	var checkedInputs, runVM, retain bool
 	for _, step := range job.Steps {
 		if strings.Contains(step.Run, "go generate ./internal/ebpf") {
-			regenerate = true
+			t.Fatal("release outcome job must use the checked-in BPF inputs")
 		}
+		checkedInputs = checkedInputs || (step.Run == checkReleaseBPFInputs && step.If == "")
 		if strings.Contains(step.Run, "bash tests/integration/run-outcomes.sh") {
-			if !regenerate || step.If != "" || strings.Contains(step.Run, "--build-only") {
-				t.Fatal("CI must regenerate BPF before running real VM outcomes, not build-only")
+			if !checkedInputs || step.If != "" || strings.Contains(step.Run, "--build-only") {
+				t.Fatal("CI must verify checked-in BPF inputs before running real VM outcomes")
 			}
 			runVM = true
 		}

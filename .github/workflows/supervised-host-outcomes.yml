@@ -39,10 +39,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/warmor-host-cache"
           echo "XDG_CACHE_HOME=$RUNNER_TEMP/warmor-host-cache" >> "$GITHUB_ENV"
-      - name: Install VM and BPF dependencies
+      - name: Install VM dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 clang llvm libbpf-dev gcc-multilib iproute2
+          sudo apt-get install -y qemu-system-x86 iproute2
           if [ -e /dev/kvm ]; then
             sudo chmod a+rw /dev/kvm
           else
@@ -59,10 +59,8 @@ jobs:
           go test -race -p 2 -count=1 ./tests/integration ./cmd/warmor-daemon ./internal/testutil/loadphase
           go test -race -p 2 -count=1 ./internal/enforcer -run '^TestSupervised'
           go test -race -p 2 -tags policyhost_phaseproof -count=1 ./internal/policyhost -run '^TestPhaseProof'
-      - name: Regenerate BPF from tested source
-        env:
-          BPF2GO_CFLAGS: -D__TARGET_ARCH_x86 -mcpu=v1
-        run: go generate ./internal/ebpf
+      - name: Verify checked-in BPF inputs match the release revision
+        run: bash tests/integration/check-release-bpf-inputs.sh "$GITHUB_SHA"
       - name: Real signed host outcomes in disposable VM only
         env:
           MAP_MODE: ${{ matrix.maps }}

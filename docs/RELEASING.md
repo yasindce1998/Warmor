@@ -55,9 +55,13 @@ requires all of these jobs from the **same run**, not a previous green branch:
   producer builds it from the repository configuration.
 
 Ordinary branch/PR CI remains separate from the tag workflow and should be
-required via repository protection. The tag VM runs validate the tagged source;
-they don't replace real-cluster isolation tests or establish BPF object parity
-with the packaged binaries.
+required via repository protection. The required generation, hook, standalone
+daemon and supervised Host VM outcomes use the same checked-in BPF objects and
+Go bindings as release builds. The source-build checks separately regenerate
+BPF with Clang 18 and 21. The VM evidence covers those embedded inputs on the
+tested kernels; packaged binary behavior, native ARM64 kernel enforcement and
+real-cluster isolation each require their own evidence. The supervised Host
+outcomes use the paired test-only phase profile.
 
 Archive smoke tests extract the final archive, verify its internal checksums
 and execute those extracted bytes. A stale output directory fails closed rather
