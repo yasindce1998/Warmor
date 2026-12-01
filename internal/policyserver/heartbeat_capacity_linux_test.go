@@ -134,7 +134,10 @@ func runDurableHeartbeatTLS(t *testing.T, agents, rounds, burst int, interval ti
 		defer listener.Close()
 		client := listener.Client()
 		client.Timeout = server.httpServer.WriteTimeout
-		transport := client.Transport.(*http.Transport)
+		transport, ok := client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("TLS test client returned unexpected transport %T", client.Transport)
+		}
 		transport.MaxIdleConnsPerHost = burst
 		transport.MaxIdleConns = burst
 		post := func(agent agentRequest) string {
