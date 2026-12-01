@@ -1,8 +1,12 @@
 # Whole-daemon generation outcome gate
 
-Status: **fixtures/build-only verified locally; actual VM CI execution required**.
-The feature remains experimental/off by default. This is not signed-mode,
-supervised-Host, workload-selector or crash/power-loss proof.
+Status: the [required hosted VM jobs](https://github.com/yasindce1998/Warmor/actions/runs/44528517603)
+passed on 6.1.188 and 6.18.53 at `2e9b43b`. This suite covers the experimental,
+off-by-default activation path. It does not cover signed fleet assignments,
+workload selectors, or crash/power-loss continuity. Supervised Host outcomes
+are exercised by a [separate workflow](https://github.com/yasindce1998/Warmor/actions/runs/44528517582).
+
+The following is the original fixture integration record.
 
 Fixture source branch `test/generation-daemon-outcomes` started at `6efd049`.
 The new integration branch `test/generation-daemon-integration` in persistent

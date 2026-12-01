@@ -1,8 +1,8 @@
 # Supervised host activation: current-main integration
 
-Status: **working experimental opt-in, off by default, Linux only**. This is a
-candidate integration for review, not a production sandbox, packaged-isolation
-release, or whole-daemon VM readiness claim.
+Status: **experimental opt-in, off by default, Linux only**. See
+[validation and remaining gates](#remaining-release-gates) for the hosted
+whole-daemon evidence and its deployment limits.
 
 The later main refresh to signed/manifest `98d2b90`, its conflict decisions,
 compiler-7 manifest compatibility and separate Clang BTF fix are documented in
@@ -113,12 +113,11 @@ Supervised mode still rejects YAML rather than invoking that parser/toolchain.
 
 ## Remaining release gates
 
-Actual whole-daemon **Host** VM coverage must be added and run separately on
-supported kernels. It must include clean SIGTERM/reader shutdown from `5aa4556`,
-generation drain with active old/new work, child compilation timeout/crash,
-fail-closed/default-deny and pending durable activation recovery. Cleanup SIGKILL,
-unprivileged fake-platform success, or separate kernel API fixture success must
-not substitute for that gate. No VM execution is claimed here.
+At `2e9b43b` the [supervised Host workflow](https://github.com/yasindce1998/Warmor/actions/runs/44528517582)
+passed whole-daemon tests on the stable kernel channel in legacy and atomic map
+modes, using signed policy artifacts. This evidence is specific to the exercised
+fixtures and kernel; it does not qualify the full supported-kernel matrix or
+signed fleet assignment and durable recovery combinations.
 
 Host release/container/service packaging, signed+atomic commit/recovery integration,
 native non-Linux host support, calibrated RSS/cgroup limits and native-worker

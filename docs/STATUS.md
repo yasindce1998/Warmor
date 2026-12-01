@@ -1,6 +1,6 @@
 # Warmor Feature Status
 
-**Source snapshot:** main at [`d62a460`](https://github.com/yasindce1998/Warmor/commit/d62a460), checked 2026-11-16 (the merge `b4a0634` plus the shared control-plane contract). The Linux enforcement rows, the decision-cache row and the YAML compiler row were refreshed 2026-11-24 against `2e9b43b` (PRs #62–#72: Linux hardening sprints 1–4, pinned Rust toolchain, hermetic compiler build); all other rows still describe `d62a460` and were not re-verified. The open-work checklist is [PRODUCTION_READINESS_CHECKLIST.md](PRODUCTION_READINESS_CHECKLIST.md). This page describes merged source only. This is not a claim of fresh remote CI or release clearance.
+**Source snapshot:** `main` at [`99eb25a`](https://github.com/yasindce1998/Warmor/commit/99eb25a), checked 2026-12-01. Hosted results below are tied to the cited revisions. The [readiness checklist](PRODUCTION_READINESS_CHECKLIST.md) tracks open gates.
 
 This page distinguishes merged implementation from pending work and deployment
 evidence. **Warmor is not production-ready; no release is cleared by this status
@@ -9,29 +9,24 @@ published artifact, deployed fleet, or completed production release gate. The
 [readiness plan](PRODUCTION_READINESS_PLAN.md) preserves the original assessment
 and acceptance gates; its dated findings must not be read as current status.
 
-## Readiness snapshot — 2026-11-16
+## Readiness snapshot — 2026-12-01
 
-- [PR #41](https://github.com/yasindce1998/Warmor/pull/41) is now merged: kernel
-  policy matching uses **exact structured path/endpoint keys**, not hash-only
-  identities. All 36 reported checks at reviewed head `1ea758e` completed with
-  34 successes and two intentionally skipped publication jobs; no release ran.
-  The [current-head disposable-VM job](https://github.com/yasindce1998/Warmor/actions/runs/43618178948/job/132517792957)
-  passed (CI merge checkout `6e7b0f0` onto `98d2b90`; retained log
-  `.worktrees/pr41-vm-1ea758e.log`). PASS evidence covers idle-reader close,
-  exact collisions/default-deny/scope/EPERM, audit non-refusal, truncation,
-  IPv6/mapped endpoints, load/attach, and real-daemon baseline, rejected-reload
-  last-known-good, audit survival, UID 65534 SIGKILL and clean stop. This is
-  evidence for the merged #41 content, **not** full multi-node/workload isolation,
-  later generation/Host integrations or production readiness. The earlier
-  [`5aa4556` VM success](https://github.com/yasindce1998/Warmor/actions/runs/43615301413/job/132508919164)
-  is historical branch evidence, not a substitute for the reviewed-head run.
+- On `99eb25a`, [daemon outcome CI](https://github.com/yasindce1998/Warmor/actions/runs/46586891535)
+  passed on the stable channel and Linux 6.1.188; the [LSM workflow](https://github.com/yasindce1998/Warmor/actions/runs/46586891469)
+  passed required generation, whole-daemon reload/recovery and broad-hook tests
+  on 6.1.188 and 6.18.53. These cover actual kernel refusal, audit survival,
+  verified nonroot termination, and specific reload and clean-restart scenarios
+  in disposable VMs. [Supervised host outcomes](https://github.com/yasindce1998/Warmor/actions/runs/46586891603)
+  also passed with both map modes on the stable kernel channel, using signed WASM
+  artifacts. Signed **fleet assignments**, crash continuity and Kubernetes
+  workload isolation are outside that evidence.
 - The default reload path drains userspace event handling and guards stale
   cache/map writes, but its kernel map rebuild is **not generation-atomic**:
   default-deny misses may be allowed during rebuilding and rollback errors can
   leave degraded state. The merged opt-in `--experimental-atomic-generations
   --require-lsm` path prepares a complete unreachable map and publishes one
-  generation pointer, but is off by default and still requires whole-daemon VM
-  evidence. See [generation activation](design/generation-activation.md).
+  generation pointer. It has targeted whole-daemon VM evidence, remains off by
+  default and is not crash-continuous. See [generation activation](design/generation-activation.md).
 - CRs report **Published, not Applied by default**; `Applied=Unknown`, `Ready=False`
   awaits acknowledgement. The merged explicit receipt mode
   (`warmor-controller --node-receipts` and the daemon's `--receipt-controller`,
@@ -48,19 +43,20 @@ and acceptance gates; its dated findings must not be read as current status.
   change `5a0bf5a` and real compiled-composition regressions; both versions are
   now **7**. This is **no longer a current-main blocker**. Manifest preparation
   still does not enable daemon/kernel workload routing.
-- **Remote protection / release blocker:** read-only GitHub API checks on
-  2026-11-14, while main was `98d2b90`, returned `protected: false` for
+- **Remote protection / release blockers:** read-only GitHub API checks on
+  2026-12-01 returned `protected: false` for
   [`branches/main`](https://api.github.com/repos/yasindce1998/Warmor/branches/main)
   and `[]` for [repository rulesets](https://api.github.com/repos/yasindce1998/Warmor/rulesets).
-  Merged release workflow checks do not configure repository protection. No
-  protection was changed and no release or CI run was triggered for this update.
+  [PR #74](https://github.com/yasindce1998/Warmor/pull/74) merged the Debian
+  overlay update after both controller scans passed in [PR Release validation](https://github.com/yasindce1998/Warmor/actions/runs/46582627010)
+  at `eae8f41`. It also made both publishers depend on the exact-tag Linux VM
+  gates. PR validation skips publication and the tag-specific calls.
+  [v0.4.2](RELEASE_SUPPORT.md#release-history-note--v041-skipped-v042-current)
+  remains the latest published release.
 
-### Merged readiness milestones (PRs #28–50 dated 2026-11-14; PRs #48–61 merged 2026-11-14/16)
+### Merged readiness milestones
 
-This is the merged subset of PRs #28–50 plus the newer PRs #48–61 listed below,
-not a declaration that their larger readiness work packages are complete.
-Evidence details live in the linked PRs and focused documents, not in a new
-measurement or test run for this page.
+The table summarizes merged work, with the remaining boundaries of each area.
 
 | Merged PRs | Milestone | Remaining boundary |
 |---|---|---|
@@ -72,31 +68,17 @@ measurement or test run for this page.
 | [#36](https://github.com/yasindce1998/Warmor/pull/36), [#42](https://github.com/yasindce1998/Warmor/pull/42) | Dependency remediation; tested, digest-verified release artifact publication gates | Not a current vulnerability clearance or release approval; remote protection still absent |
 | [#38](https://github.com/yasindce1998/Warmor/pull/38), [#49](https://github.com/yasindce1998/Warmor/pull/49) | Durable fleet state, drained activation and revision acknowledgement; explicit opt-in signed assignments with replay protection | Legacy kernel rebuild; local single-writer storage; signed mode is standalone, not combined with kernel generations or supervised Host |
 | [#39](https://github.com/yasindce1998/Warmor/pull/39), [#40](https://github.com/yasindce1998/Warmor/pull/40) | Private recording/tool contracts; controller last-known-good publication and Kubernetes runtime safety | Incomplete capture is not replay equivalence; publication/local readiness is not per-node applied proof |
-| [#41](https://github.com/yasindce1998/Warmor/pull/41) | Exact scoped kernel keys, truthful audit/refusal encoding, idle-reader shutdown, real-daemon VM outcome gate; compiler-7 manifest compatibility | Reviewed head `1ea758e` and current-head VM evidence above; private recording fixture `54d9ea5` retained. Literal path identity is not inode/content/mount-namespace identity; no generation-atomic or multi-node isolation claim |
+| [#41](https://github.com/yasindce1998/Warmor/pull/41) | Exact scoped kernel keys, truthful audit/refusal encoding, idle-reader shutdown, real-daemon VM outcome gate; compiler-7 manifest compatibility | Literal path identity is not inode/content/mount-namespace identity |
 | [#43](https://github.com/yasindce1998/Warmor/pull/43) | Historical readiness progress checkpoint | Superseded for current merged/open status by this snapshot |
 | [#47](https://github.com/yasindce1998/Warmor/pull/47) | Merged optional acknowledged userspace-decision telemetry and bounded server gate APIs | Library/embedded activation and submission wiring; no automatic rollout actuator, no telemetry-derived controller Applied proof, signed attribution remains disabled |
-| [#48](https://github.com/yasindce1998/Warmor/pull/48), [#53](https://github.com/yasindce1998/Warmor/pull/53) | Shared policy-host declaration metadata and supervised enforcer Host integration: `--experimental-supervised-policy-host`, `--policy-host`, `--policy-host-sha256`, `--policy-declaration-digests` | Experimental Linux opt-in, off by default, requires `--verify-key`; not a production sandbox, packaged-isolation release or whole-daemon VM gate. See [supervised host activation](design/supervised-host-activation.md) |
-| [#51](https://github.com/yasindce1998/Warmor/pull/51) | Opt-in kernel generation activation: `--experimental-atomic-generations --require-lsm`, one-pointer map publication, generation-tagged dispatch | Off by default; incompatible with signed assignments and telemetry; whole-daemon VM evidence and workload routing still open. See [generation activation](design/generation-activation.md) |
+| [#48](https://github.com/yasindce1998/Warmor/pull/48), [#53](https://github.com/yasindce1998/Warmor/pull/53) | Shared policy-host declaration metadata and supervised enforcer Host integration | Experimental Linux opt-in, requires `--verify-key`; VM outcome evidence is scoped to tested configurations. Default compilation is still in-process |
+| [#51](https://github.com/yasindce1998/Warmor/pull/51) | Opt-in kernel generation activation: `--experimental-atomic-generations --require-lsm`, one-pointer map publication, generation-tagged dispatch | Off by default; incompatible with signed assignments and acknowledged telemetry; crash continuity and workload routing remain open |
 | [#52](https://github.com/yasindce1998/Warmor/pull/52), [#60](https://github.com/yasindce1998/Warmor/pull/60) | Compiler subprocess cleanup/output bounds and compiler artifact integration | Hard compilation isolation is still not a completed release gate |
 | [#57](https://github.com/yasindce1998/Warmor/pull/57) | Authenticated node activation receipts (controller and daemon opt-in) | Node self-reports, not attestation; not an every-node enforcement or prevention proof. See [receipt boundaries](design/authenticated-node-receipts.md) |
 | [#61](https://github.com/yasindce1998/Warmor/pull/61) | Windows ETW/eBPF stability hardening, bind/listen and identity capture | eBPF-for-Windows programs are still not built or run in CI; kernel blocking unverified |
-
-**Newly merged since `971471e`:** policy-host declaration metadata [#48](https://github.com/yasindce1998/Warmor/pull/48),
-generation-atomic activation [#51](https://github.com/yasindce1998/Warmor/pull/51),
-compiler subprocess cleanup/output bounds [#52](https://github.com/yasindce1998/Warmor/pull/52),
-supervised enforcer Host integration [#53](https://github.com/yasindce1998/Warmor/pull/53),
-authenticated node receipts [#57](https://github.com/yasindce1998/Warmor/pull/57),
-release git isolation [#58](https://github.com/yasindce1998/Warmor/pull/58),
-kernel collision fixture [#59](https://github.com/yasindce1998/Warmor/pull/59),
-compiler artifact integration [#60](https://github.com/yasindce1998/Warmor/pull/60)
-and Windows ETW/eBPF stability [#61](https://github.com/yasindce1998/Warmor/pull/61).
-All are opt-in or library/API work with the boundaries in the table above and in
-their linked design docs; none closes a production-release or whole-daemon VM
-gate. Commit [`d62a460`](https://github.com/yasindce1998/Warmor/commit/d62a460)
-then published the shared agent control-plane contract (`pkg/controlplane`, the
-conformance suite, an external-consumer module and
-[`control-plane-protocol.md`](control-plane-protocol.md)); see the fleet table.
-Capture-quality accounting and per-workload routing remain open.
+| [#62](https://github.com/yasindce1998/Warmor/pull/62) | Shared agent control-plane contract and conformance suite | External control planes are separate integrations |
+| [#66](https://github.com/yasindce1998/Warmor/pull/66)–[#69](https://github.com/yasindce1998/Warmor/pull/69) | Event-loss and capture-quality controls, tracepoint/LSM deduplication, additional dynamic kernel feedback, termination/sync telemetry and strict VM fixtures | Partial sensor coverage and best-effort delivery; no workload routing |
+| [#72](https://github.com/yasindce1998/Warmor/pull/72) | Consistent Go and compiled glob semantics, cache input keys, pinned Rust toolchain identity and hermetic policy compilation | Hermetic inputs do not impose hard CPU/RSS isolation |
 
 ## Status legend
 
@@ -105,7 +87,7 @@ Capture-quality accounting and per-workload routing remain open.
 | **Shipped** | Reachable from a binary built from this merged source snapshot, with tests; not release/deployment certification |
 | **Partial** | Reachable and works, with real gaps listed in "Known gaps" |
 | **Library-only** | Go package exists and has unit tests, but no binary, flag or config value reaches it. It is not wired into the daemon or server. |
-| **Experimental** | Code is reachable, but it has not been built or exercised end to end in CI, or its enforcement is known to be incomplete |
+| **Experimental** | Code is reachable with a limited support or validation scope; CI evidence can cover explicitly tested configurations |
 | **Missing** | Documented somewhere in the past but no code on `main` |
 
 ---
@@ -114,15 +96,15 @@ Capture-quality accounting and per-workload routing remain open.
 
 | Feature | Status | What works today | Known gaps |
 |---------|--------|------------------|------------|
-| Tracepoint monitoring (execve, openat, connect) | Partial | `warmor-daemon` loads the tracepoint programs and streams events to userspace. The exec tracepoint also captures argv (≤16 args, 63 bytes each) and the parent's comm and PID | Tracepoint ring drops (`warmor_tracepoint_events_dropped_total{hook}`) and exec filename/argv truncation are now surfaced end to end, and tracepoint/LSM twins are correlated (`warmor_duplicate_events_total{event_type}`; bounded 4096-entry window, 100 ms skew; unpaired events are always delivered). `--on-incomplete-input=log\|audit\|deny` (ABI 6) gates only policies that declare `require_complete_capture`, and defaults to `log`. Not every userspace/enrichment loss is counted; no real-node capture-completeness evidence |
-| LSM-BPF hooks (`bprm_check_security`, `file_open`, `socket_connect`, `socket_bind`, `socket_listen`, `ptrace_access_check`, `sb_mount`) | Partial | All 7 attach when `CONFIG_BPF_LSM=y` and `bpf` is in the active LSM list. CI tests the attach in a VM on longterm/stable kernels. With `--lsm-enforce`, a hook returns `-EPERM` **only when the kernel policy map already has a deny entry** for that key. With `--default-deny` (exec/connect only), an **allowlist policy** (`default_action: deny` + exact `eq` rules) is preloaded into the map at startup and a map miss is refused too — see [design/kernel-default-deny.md](design/kernel-default-deny.md) | On a map miss the hook **allows** the operation and emits an event, unless the domain is default-deny marked (opt-in, eligibility-gated). The policy map is not preloaded for non-allowlist policies. If the event ring is full the event is dropped and counted (`warmor_lsm_events_dropped_total`); with `--on-event-loss=deny` in enforce mode an unknown exec/connect/bind/listen/ptrace/mount is then refused (file and integrity remain audit-only). |
-| LSM event delivery (`--lsm-ringbuf-size`, `--on-event-loss`) | Partial | 4 MiB ring by default, batched reader wakeups and per-hook LSM ring-drop counters. `--on-event-loss=deny` fails closed on a full ring for all six blocking hooks in enforce mode; a new `warmor_streaming_event_channel_backpressure_total` counter reports userspace delivery backpressure without dropping events | Sustained overload still drops events; LSM counters do not account for every tracepoint loss. October VM delivery/latency results below are historical, not a current lossless guarantee |
-| Kernel policy map population (WASM to BPF feedback) | Partial | Exact structured cgroup/path or endpoint keys; tracepoint-origin exec/connect feedback requires complete shared inputs and declarations covered by the key. Sync outcomes are counted, failures rate-limit logged, reload clears/rebuilds state and fences stale persistence | Literal path is not inode/content/mount-namespace identity. Dynamic feedback now also covers bind (exact endpoint key), listen (port-only key) and DENY-only mount/ptrace keys, all dynamic-only (no default-deny) and downgraded under audit. Policy-derived paths >127 bytes, unknown cgroups, basename file events, other hooks and unknown/temporal dependencies do not sync. `warmor_kernel_sync_{successes,failures}_total` and `warmor_kernel_sync_healthy` report sync health; `warmor_audit_suppressed_kernel_denies_total` counts denies suppressed by audit; `--require-enforce-posture` refuses startup if requested LSM blocking cannot be established. The 65,536-entry LRU's keys alone cost 18 MiB before values/overhead. LSM-origin decisions are not synced; other hooks do not gain general blocking from this path. The default rebuild remains non-atomic; the opt-in `--experimental-atomic-generations` path is generation-tagged and publishes one map pointer. Deploy matching BPF objects/userspace together |
+| Tracepoint monitoring (execve, openat, connect) | Partial | Tracepoint drop counters, capture-quality flags, and bounded LSM/tracepoint correlation for exec/connect/file. Exec captures up to 16 argv entries of 63 bytes each and the parent's comm and PID | Inputs can be incomplete and correlation does not pair every event. No end-to-end capture or delivery guarantee |
+| LSM-BPF hooks (`bprm_check_security`, `file_open`, `socket_connect`, `socket_bind`, `socket_listen`, `ptrace_access_check`, `sb_mount`) | Partial | Seven hooks can attach when `CONFIG_BPF_LSM=y` and `bpf` is active. Eligible cached denies return `EPERM` with `--lsm-enforce`. Eligible exec/connect [default-deny allowlists](design/kernel-default-deny.md) also refuse misses | Other map misses normally allow and emit an event. The file hook observes; integrity has a separate IMA policy. No universal first-operation prevention |
+| LSM event delivery (`--lsm-ringbuf-size`, `--on-event-loss`) | Partial | 4 MiB ring by default, batched reader wakeups, per-hook drops and userspace backpressure metrics. `--on-event-loss=deny` can refuse an unknown exec/connect/bind/listen/ptrace/mount on a full ring in enforce mode | Sustained overload can still drop observations. October figures below are historical |
+| Kernel policy map population (WASM to BPF feedback) | Partial | Eligible exec/connect decisions plus bind, listen, ptrace and mount feedback. Entries depend on exact scoped keys and policy input declarations. Kernel sync failures and health are observable | File feedback, unrepresentable identities and unknown/temporal dependencies are excluded. Ptrace and mount feedback are deny-only. Literal path does not establish inode/content/mount-namespace identity. Default rebuild is non-atomic; deploy matching BPF objects and userspace |
 | Userspace deny (all event types) | Partial | Non-audit DENY requests verified process termination. Linux uses pidfds, monotonic event/process lifetime checks and no numeric-PID fallback; attempted/succeeded/failed/refused outcomes are separate. Already kernel-denied LSM events skip duplicate termination | Detect-then-kill happens **after** the operation began/completed. Missing identity, stale events, namespace mismatch, unavailable pidfds or insufficient capabilities can refuse/fail termination; a deny decision is not proof of a kill. See [termination safety](PROCESS_TERMINATION_SAFETY.md) |
 | `--audit` mode | Shipped | Overrides kernel and userspace enforcement, including integrity enforce mode and static-rule preloads; Windows uses ETW instead of blocking eBPF hooks. The Helm chart defaults to audit | Standalone CLI still defaults to userspace enforcement unless `--audit` is passed |
-| `--lsm-enforce`, `--require-lsm`, `--no-lsm` | Shipped | `--lsm-enforce` enables blocking when LSM loads; `--require-lsm` refuses startup if LSM cannot load; `--no-lsm` skips LSM and conflicts with `--require-lsm` | `--require-lsm` alone does **not** enable blocking. Without `--require-lsm`, unavailable LSM can degrade to tracepoints; without `--lsm-enforce`, loaded LSM policy hooks are audit-only. Global audit overrides blocking. Signed required-default-deny additionally requires both flags and eligible domains |
+| Linux LSM posture flags | Shipped | `--lsm-enforce` requests blocking; `--require-lsm` requires LSM availability; `--require-enforce-posture` requires that requested blocking actually be established; `--no-lsm` skips LSM | `--require-lsm` alone does **not** enable blocking. Global audit overrides blocking. Signed required-default-deny additionally requires eligible domains |
 | `sendto` / `recvfrom` hooks | Missing | None | No such hooks exist |
-| Decision cache (userspace) | Partial | 10,000 entries, 5-minute TTL, O(1) LRU; input-aware keys, declared PID elision and temporal bypass. Undeclared ABI ≥3 policies conservatively bypass caching. The key also covers PPID and the host-computed capture-quality mask, so events differing only in parent or capture loss no longer share a decision (`DecisionCache.SetDeclaredInputs` lets a policy opt out of PPID keying) | Guest dependency declarations remain a trust boundary; no workload-generation routing. Do not apply October undeclared-policy hit-rate results to today's cache behavior |
+| Decision cache (userspace) | Partial | 10,000 entries, 5-minute TTL, O(1) LRU; input-aware keys include parent PID and host-computed capture quality. Trusted input declarations can elide PID/PPID; temporal rules and undeclared ABI ≥3 policies bypass caching | Guest dependency declarations remain a trust boundary; no workload-generation routing. October hit rates are historical |
 | Hot reload (SIGHUP/file watcher) | Partial | Fresh candidate loads before draining old event handling/actions; failed load preserves the old evaluator. Successful activation resets cache/kernel state and retires old runtime after drain. YAML is compiled by content, not shadowed by sibling WASM | The default legacy rebuild has an allow-on-miss window and nontransactional rollback, with no generation tag on queued observations. The opt-in generation path retains both evaluators across a live commit and a pending durable hook; signed assignments still refuse generic reload/SIGHUP/watchers and use their own activation owner |
 | Fail-closed on WASM error | Shipped | An evaluation error, an exceeded `--eval-timeout` (default 50 ms) or the 16 MiB per-instance memory cap is treated as DENY | None known |
 | `--log-level` | Shipped | Daemon forwards the setting; enforcer validates and honors it | None known |
@@ -133,7 +115,8 @@ Capture-quality accounting and per-workload routing remain open.
 
 | Feature | Status | What works today | Known gaps |
 |---------|--------|------------------|------------|
-| YAML DSL + `warmor-compile` | Shipped | Strict unknown-key, variable, rule-name, operator/type and numeric-range validation. Builds run `rustc` directly under an explicit child-environment allowlist (no inherited `RUSTFLAGS`/wrappers, no ancestor `.cargo/config.toml`), with the Rust toolchain pinned to 1.100.0 in `rust-toolchain.toml`; the rustc version is recorded in build metadata and folded into the compile-cache key, and a CI job builds one policy twice and compares bytes. Compiled `glob` matching uses the same separator-safe semantics as the Go matcher (`*`/`?` never cross `/`; `**` recursive only as a whole segment), checked against a shared corpus. YAML argv reads captured space-joined argv, not the executable path; network operation reads the actual event operation. Invalid WASM actions fail closed and are not cached/synced | Needs `cargo` and the wasm32 target. Newly compiled argv/network-operation rules require ABI 5 agents. Missing/truncated sensor inputs remain a coverage limitation; see the authoring guide |
+| YAML DSL + `warmor-compile` | Shipped | Strict unknown-key, variable, rule-name, operator/type and numeric-range validation. YAML argv reads captured space-joined argv, not the executable path; network operation reads the actual event operation. Invalid WASM actions fail closed and are not cached/synced | Needs `cargo` and the wasm32 target. Newly compiled argv/network-operation rules require ABI 5 agents. Missing/truncated sensor inputs remain a coverage limitation; see the authoring guide |
+| Capture-quality policy controls (ABI 6) | Partial | `require_complete_capture` declarations enable a host-side check; `--on-incomplete-input` chooses `log` (default), `audit` or `deny` | The check applies to declared fields with capture-quality information. It cannot recover observations dropped upstream |
 | YAML policy passed directly to `warmor-daemon --policy x.yaml` | Partial | The daemon compiles the YAML at load time | Needs `cargo` and the wasm32 target **on the enforcing host**. The distroless container image has neither. Pass a precompiled `.wasm` instead. |
 | `examples/policies/*.yaml` | Shipped | 7 example policies, all validate | CI validates every YAML policy with `warmor-compile --validate` and fails on an invalid one. |
 | `policies/yaml-example/**` | Shipped | 53 categorized YAML policies, all pass `warmor-compile --validate` | Not tested against live events in CI |
@@ -146,7 +129,7 @@ Capture-quality accounting and per-workload routing remain open.
 | `warmor-policy-bundle` | Shipped | OCI push/pull of policy bundles, Ed25519 `--keygen`, `--sign-key`, `--verify-key` | Signature verification only happens in `--pull --verify-key` |
 | Policy signature verification in the daemon | Shipped | `--verify-key` checks detached Ed25519 signatures over exact WASM bytes at startup/reload/download; invalid signatures retain the old policy | This mode alone has no assignment authorization or replay protection; YAML is refused. Separate signed-assignment opt-in is described below |
 | Signed deployment assignments (`--signed-assignments`, PR #49) | Partial, opt-in | Separate artifact/assignment trust, exact audience/scope, fresh trust/time checks, immutable revisions and durable replay marks. Signed root `assignment.json` in `agentstore` is the **sole publication/startup authority**, replacing legacy `current`/`previous` commits | Merged standalone daemon/relay path only, **not** generation-atomic or supervised Host integration and not evidence of a deployed production fleet. Requires independently provisioned declaration-digest pins and clock-health input; generic reload is refused. See [operator contract](SIGNED_POLICY_ASSIGNMENTS.md) |
-| Supervised whole-WASM policy host (PRs #45, #48, #53) | Experimental opt-in, off by default | Linux daemon flags `--experimental-supervised-policy-host`, `--policy-host`, `--policy-host-sha256`, `--policy-declaration-digests` route decoding/compilation/evaluation to the pinned `warmor-policy-host` child; shared declaration metadata, descriptor sanitization and kill/reap deadlines are wired | Requires `--verify-key` and an administrator-pinned host binary; not a production sandbox, packaged-isolation release or whole-daemon VM gate. The default backend remains in-process. See [activation contract](design/supervised-host-activation.md) |
+| Supervised whole-WASM policy host | Experimental opt-in, off by default | Routes decoding, compilation and evaluation to a pinned `warmor-policy-host` child. Hosted whole-daemon outcomes passed with signed artifacts in legacy and atomic map modes | Requires `--verify-key` and an administrator-pinned host binary. The default backend remains in-process. Host isolation and signed fleet assignment integration remain open. See [activation contract](design/supervised-host-activation.md) |
 | Temporal constraints in YAML (`temporal:`) | Shipped | `max_container_age`, `min_container_age`, `time_of_day` (UTC, midnight wrap), `days_of_week`, compiled into the WASM policy; the rule acts outside the window. See [Temporal Policies](temporal-policies.md) | Container age is Linux-only and needs a container cgroup and `hostPID`; unknown age fails closed, so age rules also act on host processes. Event types with temporal rules bypass the decision cache and the kernel fast path. Not allowed on `allow` rules. |
 
 ### Current defaults and resource boundaries (source, not measurements)
@@ -238,7 +221,7 @@ KVM VM, not bare metal. "Declared" policies export `warmor_fields_read`
 (every compiled YAML policy); "undeclared" ones do not (the test fixture and
 every Rust crate under `policies/`).
 Cache, activation, runtime and sink behavior have since changed. These retained
-numbers are **not measurements of `d62a460`**, a current pod-limit benchmark, or
+numbers are **not measurements of `99eb25a`**, a current pod-limit benchmark, or
 proof of a production budget. No performance tests were run for this docs update.
 
 | Metric | Design target | Historical result (2026-10-15) |
@@ -252,14 +235,6 @@ proof of a production budget. No performance tests were run for this docs update
 
 ## 9. Remaining release gates
 
-The [readiness plan's required gates](PRODUCTION_READINESS_PLAN.md#required-release-gates)
-remain the acceptance criteria, not a claim that no hardening has started. In
-particular: configure and verify missing remote protection; validate the
-now-merged generation/Host opt-ins with whole-daemon VM evidence against the
-existing gates, without losing exact-key, outcome or standalone signed
-activation guarantees (signed assignments remain incompatible with atomic
-generations); prove real workload routing and real-cluster receipt acceptance
-(the opt-in self-report implementation here is not that evidence); complete
-capture/loss, rollback, soak, multi-node and native-platform validation.
-Existing CI formatting, VM attach/IMA and release artifact checks are useful
-partial gates, not proof that these remaining gates passed.
+See the [readiness checklist](PRODUCTION_READINESS_CHECKLIST.md) for open items
+and current release blockers. Targeted VM outcomes do not close the default
+activation, workload routing, real-cluster, rollback, recovery or soak gates.

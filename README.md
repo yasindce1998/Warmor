@@ -56,11 +56,11 @@ Every platform has its own enforcement API, its own event model, its own rule la
 ```
 
 1. **Kernel hooks** see operations — LSM-BPF and tracepoints on Linux, ETW (plus experimental eBPF-for-Windows) on Windows, ESF on macOS.
-2. **The BPF policy map** answers operations that already have an entry, in the kernel. A miss is allowed and reported to userspace.
+2. **The BPF policy map** answers operations that already have an entry in the kernel. A miss normally allows the operation and reports it to userspace; eligible default-deny domains can refuse misses.
 3. **The WASM sandbox** evaluates new events with strict resource limits; errors and timeouts fail closed.
-4. **Decisions feed back** into the kernel map for exec and connect on `main`; other denies are enforced in userspace.
+4. **Eligible decisions feed back** into the kernel map for exec, connect, bind, listen, ptrace and mount on `main`. Whether a decision can be reused in the kernel depends on the inputs the policy reads and which operation the event describes.
 
-**Two tiers, honestly:** with `--lsm-enforce`, the kernel returns `-EPERM` for operations that already have a deny entry (exec = exact binary path, connect = remote address and port). Everything else is detected by WASM and then terminated with `SIGKILL` — the first occurrence of a denied operation is **detected and killed, not prevented**. The opt-in [`--default-deny`](docs/design/kernel-default-deny.md) mode closes the first-occurrence gap for exec/connect when the policy is an eligible allowlist.
+With `--lsm-enforce`, the kernel can return `-EPERM` for operations that already have a deny entry. A userspace deny can request `SIGKILL` after the event; a deny decision alone proves neither prevention nor termination. Opt-in [`--default-deny`](docs/design/kernel-default-deny.md) refuses the first unlisted exec/connect operation for eligible allowlists.
 
 ## Quick Start
 
@@ -76,11 +76,11 @@ go build -o bin/ ./cmd/...              # prebuilt BPF objects are checked in
 # Start in audit mode first: denies are logged, nothing is killed
 sudo ./bin/warmor-daemon --policy crypto.wasm --audit --event-sink stdout
 
-# Then enforce: LSM blocking for cached exec/connect denies, SIGKILL for the rest
+# Then enforce: kernel refusal for eligible denies, userspace termination where supported
 sudo ./bin/warmor-daemon --policy crypto.wasm --lsm-enforce
 ```
 
-> **Start with `--audit`.** Without it, denied processes are SIGKILLed even when `--lsm-enforce` is off. The default `--policy` (`policies/example/policy.wasm`, built with `make build-policy`) is a starter example, not a production policy. The daemon prints a `Security posture:` line at startup showing whether LSM blocking is active, audit-only, or unavailable.
+> **Start with `--audit`.** Without it, a userspace deny can request `SIGKILL` even when `--lsm-enforce` is off. The default `--policy` (`policies/example/policy.wasm`, built with `make build-policy`) is a starter example, not a production policy. The daemon prints a `Security posture:` line at startup showing whether LSM blocking is active, audit-only, or unavailable.
 
 > **First time?** Follow the [Getting Started Guide](GETTING_STARTED.md) for setup, dependencies and your first policy.
 
@@ -91,8 +91,8 @@ Status is per feature — see [Feature Status](docs/STATUS.md) for the full, cod
 | Area | What it does | Status |
 |---|---|---|
 | **Policy engine** | YAML DSL with globs, variables, conditions and temporal windows; Rust WASM policies; hot reload; signed policies | Shipped |
-| **Kernel enforcement** | 7 LSM hooks + 3 tracepoints; cached exec/connect denies blocked in-kernel; opt-in default-deny allowlists | Shipped / partial |
-| **Policy feedback** | Dynamic kernel fast-path for exec, connect, bind, listen, mount and ptrace denies | Shipped (deny-only) |
+| **Kernel enforcement** | 7 LSM hooks + 3 tracepoints; kernel refusal for eligible cached denies; opt-in exec/connect default-deny allowlists | Shipped / partial |
+| **Policy feedback** | Dynamic kernel fast path for eligible exec, connect, bind, listen, mount and ptrace decisions; mount and ptrace are deny-only | Shipped / partial |
 | **Learning & simulation** | `warmor-learn` synthesizes an allowlist from recorded events; `warmor-simulate` replays against a candidate policy | Shipped (offline) |
 | **Supply-chain integrity** | In-kernel IMA SHA-256 allowlist for executed binaries (`CONFIG_IMA` required) | Shipped |
 | **Escape detection** | Container-breakout patterns with `alert`/`deny` modes | Shipped (detection) |
@@ -132,7 +132,7 @@ Measured on one otherwise-idle laptop (WSL2, Core Ultra 5 135U) with the harness
 
 | Platform | Technology | Status on `main` |
 |---|---|---|
-| **Linux** | eBPF tracepoints + LSM-BPF (7 hooks) | Most mature. Kernel blocking for cached exec/connect denies; detect-then-`SIGKILL` for everything else. LSM attach tested in a VM in CI. |
+| **Linux** | eBPF tracepoints + LSM-BPF (7 hooks) | CI verifies kernel refusal, audit survival, and nonroot process termination in disposable VMs. Coverage depends on the hook and policy. |
 | **Windows** | ETW, plus eBPF-for-Windows | **Experimental beta.** The ETW path (detect, then `TerminateProcess`) is CI-tested; eBPF-for-Windows kernel blocking is unverified. |
 | **macOS** | Endpoint Security Framework | **Experimental, detection only.** AUTH events are always answered ALLOW; release archives contain tools only, no daemon. |
 
@@ -176,7 +176,7 @@ cd policies/container-escape && cargo build --release --target wasm32-unknown-un
 
 ## Kubernetes
 
-> **The Helm chart does not work on `main` and is being fixed — do not install it yet.** It has no value that enables `--lsm-enforce`; `--set config.*` values are ignored; the ConfigMap ships YAML that the distroless image cannot compile; the webhook has no handler and the `WarmorPolicy` CRD has no controller. See [Feature Status](docs/STATUS.md#5-container-runtime-and-kubernetes).
+The [Helm chart](deploy/helm/warmor/) defaults to audit and has an installation and reconciliation smoke test in kind. The optional `WarmorPolicy` controller publishes a compiled node-wide policy. Pod selectors stay `Pending`; workload-scoped enforcement has not shipped. See [Feature Status](docs/STATUS.md#5-container-runtime-and-kubernetes).
 
 The chart (`deploy/helm/warmor`) contains a DaemonSet with BPF capabilities, RBAC, a ServiceMonitor, Grafana dashboards and alert rules.
 
@@ -186,6 +186,7 @@ The full [documentation index](docs/README.md) covers every guide, contract and 
 
 - [Getting Started](GETTING_STARTED.md) and the [Build Guide](BUILD.md)
 - [Feature Status](docs/STATUS.md) — the source of truth for what ships today
+- [Production-readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md) — completed work and the remaining release gates
 - [Architecture](docs/architecture.md), [Security Posture](docs/SECURITY_POSTURE.md), [BPF Compatibility](docs/BPF_COMPATIBILITY.md)
 - [Policy Authoring](docs/policy-authoring.md), [Policy Toolchain](docs/policy-toolchain.md), [Control-plane Protocol](docs/control-plane-protocol.md)
 - [Operations](docs/operations.md), [Dashboard](docs/dashboard.md), [CRD Usage](docs/crd-usage.md), [Releases](docs/RELEASING.md)

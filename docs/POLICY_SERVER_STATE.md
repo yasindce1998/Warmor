@@ -76,6 +76,44 @@ mode 0600 on POSIX (a private DACL on Windows), and restart. Restore deliberatel
 restores that backup's active versions and rollout cohorts; it is not monotonic anti-replay. Corrupt state is
 never automatically replaced by backup or empty state.
 
+## Recover a failed fleet rollout
+
+For the reference server's legacy rollout API, record the known-good policy ID,
+revision and WASM SHA-256 and the expected agent IDs **before** starting a
+rollout. Keep a copy of the exact WASM and its detached signature if signing is
+enabled. The server's policy `wasm_hash` describes the latest upload, so after
+staging a newer revision it is not an authoritative digest for the baseline.
+Use the recorded digest of the known-good bytes instead.
+
+1. Stop ramping. For an **active** rollout, use `DELETE /api/v1/admin/rollouts/{id}`
+   over authenticated TLS and confirm `status: aborted` with `GET` on the same
+   endpoint. This resets assignments; an offline agent can still run the
+   candidate. A completed rollout cannot be aborted. If the rollout completed,
+   validate the preserved module (and its signature with the production
+   verification key, if required), then upload the known-good bytes as a new
+   revision with `PUT /api/v1/admin/policies/{id}` and `stage: false`. Use the
+   returned `active_version` and the known-good digest in step 2.
+   See the [rollout API examples](canary-rollout.md#typical-workflow).
+2. Poll `GET /api/v1/admin/agents` over authenticated TLS. Compare every
+   expected agent ID against the response and require a `last_heartbeat` after
+   the recovery action, matching `policy_id`, `policy_version` and `policy_hash`,
+   and no `activation_error`. Set a deadline based on the configured poll and
+   heartbeat intervals. Missing agents, stale heartbeats, wrong identities and
+   activation errors mean recovery is incomplete. A fresh acknowledgement is
+   a node self-report; verify the required enforcement posture separately.
+3. If the server cannot come up, use [backup and restore](#backup-and-restore)
+   with all writers stopped. Confirm the restored rollout state first: a backup
+   taken during a rollout can resume serving the candidate. Then repeat the
+   acknowledgement check. If an agent cannot load its local policy, see
+   [offline revision recovery](design/policy-activation.md#server-managed-disk-layout).
+   Correct the server's assignment before reconnecting a locally recovered
+   agent, or it can fetch the unwanted candidate again.
+
+For signed fleet assignments, use an [authorized signed rollback](SIGNED_POLICY_ASSIGNMENTS.md#replay-protection-and-legitimate-rollback)
+with a fresh sequence. The legacy abort API and restoring an old snapshot do not
+override the agent's replay protection. A fleet-wide recovery drill is still
+required before claiming the production recovery gate.
+
 ## Embedded API compatibility
 
 `NewStore()` and `NewServer` without `ServerConfig.Store` remain ephemeral.

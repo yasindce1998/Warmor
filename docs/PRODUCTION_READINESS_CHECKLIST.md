@@ -1,80 +1,76 @@
 # Production-readiness checklist
 
-Tracks the work in [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md)
-against the source at `2e9b43b` (2026-11-19). **Warmor is not production-ready.**
-The plan stays the historical assessment; [STATUS.md](STATUS.md) is the feature
-inventory; this page is the open/closed ledger.
+**Warmor is not production-ready.** The target is a workload-scoped Linux and
+Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
+acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
+Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
 
-Evidence key: **[code]** read in source at `2e9b43b`; **[gh]** read from the
-GitHub API on 2026-11-24; **[docs]** taken from STATUS.md or a design doc and not
-re-verified here. Local `go build`, `go vet` and `go test ./...` passed on this
-commit (69 packages ok, 0 failed). That run was unprivileged: no `-race`, no
-kernel/VM tests, no cluster, and CI results on GitHub were not checked.
+## Gate 1: standalone Linux enforcement — partial
 
-## Done
+- [x] Strict policies, real argv/operation matching, and invalid WASM verdicts
+  rejected before caching or kernel writeback.
+- [x] Exact structured kernel keys, global audit override, pidfd-verified
+  termination, and distinct decisions, prevention and termination outcomes.
+- [x] [Whole-daemon prevention and termination](https://github.com/yasindce1998/Warmor/actions/runs/46586891535)
+  passed on stable and 6.1.188. [Generation reload/recovery and hook tests](https://github.com/yasindce1998/Warmor/actions/runs/46586891469)
+  passed on 6.1.188 and 6.18.53. [Supervised host tests](https://github.com/yasindce1998/Warmor/actions/runs/46586891603)
+  passed in both map modes with signed policy artifacts.
+- [x] Tracepoint drop counters, capture-quality flags and policy controls,
+  bounded tracepoint/LSM correlation, and opt-in refusal on LSM event loss.
+- [ ] Resolve the default reload's allow-on-miss window. Atomic activation is
+  opt-in; prove recovery across crashes and resolve its incompatibility with
+  signed fleet assignments and acknowledged telemetry before expanding support.
+- [ ] Qualify compilation resource isolation for deployment. Hermetic builds
+  and supervision do not establish hard CPU/RSS limits on the default path.
+- [ ] Qualify coverage beyond literal path identities and existing socket hooks.
+  Inode/content/mount-namespace identity and `sendto`/`recvfrom` are not covered.
 
-- [x] Strict YAML: unknown fields rejected (`KnownFields(true)`). [code]
-- [x] argv and network-operation rules evaluated for real (ABI 5). [docs]
-- [x] Invalid WASM verdicts fail closed and are never cached or synced. [docs]
-- [x] Exact structured kernel keys replace the 32-bit hash match. [docs]
-- [x] Global `--audit` overrides kernel, userspace and integrity enforcement. [docs]
-- [x] pidfd-verified termination with separate attempted/failed/refused/succeeded outcomes. [docs]
-- [x] Fleet principal binding: a non-admin JWT subject or cert CommonName must equal the agent ID, else 403 (`authorizeAgent`, used by register, heartbeat and policy query). Admins bypass it by design. [code]
-- [x] Durable fleet state, TLS required unless `--insecure`. [docs]
-- [x] Full (policy ID, version, digest) comparison; failed activation retried; last-known-good kept. [docs]
-- [x] Controller keeps the last accepted policy on an invalid CR edit. [docs]
-- [x] Helm: `auditMode: true` and `cgroupFilter: auto` by default, `CAP_KILL` added, `values.schema.json`, linux/amd64 scheduling, digest overrides. [code]
-- [x] Fail-closed on ring loss, tracepoint drop counters, truncation flags, tracepoint/LSM dedup. [code]
-- [x] Capture-quality gate `--on-incomplete-input` (ABI 6). Default is `log`. [code]
-- [x] Dynamic kernel feedback for bind, listen, mount and ptrace. [code]
-- [x] Kernel-sync telemetry and `--require-enforce-posture`. [code]
-- [x] Rust toolchain pinned (1.100.0) and hermetic compiler build. [code]
-- [x] Release workflow: govulncheck, Trivy, SBOMs, attestations, checksum verification, weekly scheduled scan. [code]
-- [x] Windows ETW and Linux LSM/IMA VM workflows exist. [code]
+## Gate 2: workload-scoped Kubernetes beta — blocked
 
-## Open: blockers before recommending enforcement
+- [x] Audit-first Helm profile, posture/probe checks, dynamic cgroup discovery,
+  controller last-known-good publication and kind smoke coverage.
+- [x] Opt-in authenticated receipts for exact loaded publications. They are node
+  self-reports; default CR status describes publication.
+- [ ] Wire verified runtime identity and policy selection into event-time
+  userspace and kernel routing. Every pod selector still stays `Pending`.
+- [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
+  including creation/deletion, identity churn, restarts, API outage and chart/CRD
+  upgrades. Cover supported runtimes, CNIs, cgroup drivers and architectures.
+- [ ] Validate receipt acceptance on real nodes and address the controller's
+  unsigned mutable publication and single-writer operation.
 
-- [ ] **Branch protection.** `main` returns `protected: false` and there are 0 rulesets. [gh]
-- [ ] **Release gated on CI.** `release.yml` runs its own `tests` job on tag, PR and a weekly schedule. Nothing makes a release wait on `ci.yml` or the kernel VM workflows. [code]
-- [ ] **Generation-atomic reload by default.** The default rebuild has an allow-on-miss window. The atomic path is opt-in, incompatible with signed assignments and telemetry, and lacks full whole-daemon VM evidence. [docs]
-- [ ] **Per-workload routing.** Nothing in `cmd/`, `internal/enforcer` or `internal/controller` imports `internal/workload`. Every non-nil pod selector stays Pending. [code]
-- [ ] **Automatic rollback.** `CanaryAnalyzer` has no non-test caller. [code]
+## Gate 3: production fleet — partial
 
-## Open: Kubernetes beta (plan Gate 2)
+- [x] Agent principal binding, authenticated TLS, durable local fleet state,
+  full revision identity, activation acknowledgement and manual rollouts.
+- [x] Opt-in signed assignments with replay protection and bounded canary
+  decision-telemetry APIs.
+- [ ] Verify automatic rollback end to end using attributable, acknowledged
+  outcomes. No automatic rollback actuator is enabled.
+- [x] Document [manual rollback and acknowledgement checks](POLICY_SERVER_STATE.md#recover-a-failed-fleet-rollout).
+- [ ] Run a fleet recovery drill covering server, controller and agents after
+  backup restore; qualify the single-writer store for expected fleet size.
+- [ ] Measure load, loss and soak budgets under actual pod limits. Recordings
+  and drop counters provide partial evidence; sinks remain best-effort.
 
-- [ ] Multi-node real-cluster tests. `scripts/kind-e2e.sh` has no multi-node or CNI setup. [code]
-- [ ] Enforcement outcome proof in pods: the kind test cannot show a process was killed. Non-root pod termination is not tested on a real node. [docs]
-- [ ] ARM64 execution. No arm64 runner or qemu-arm path in any workflow. [code]
-- [ ] CRI-O and containerd, cgroup v2 systemd/cgroupfs, CNI, node-restart and chart/CRD-upgrade tests. [docs]
-- [ ] Controller leader election (none found). [code]
-- [ ] Signed and immutable controller artifact. The ConfigMap is unsigned and mutable. [docs]
-- [ ] Hard compilation isolation (CPU/RSS/deadline). See [wasm-compilation-isolation.md](design/wasm-compilation-isolation.md). [docs]
-- [ ] Applied status from every node. Node receipts are opt-in and are self-reports, not attestation. [docs]
+## Release controls
 
-## Open: fleet candidate (plan Gate 3)
-
-- [ ] HA or replicated server state. Today it is a single-writer snapshot rewritten on every heartbeat. [docs]
-- [ ] Durable drift and canary state. [docs]
-- [ ] Load and soak budgets measured under pod limits. `PERFORMANCE.md` is from October and missed the memory target (60–128 MB vs <50 MB). [docs]
-- [ ] Documented, noninteractive last-known-good recovery runbook. [docs]
-- [ ] Signed attribution for telemetry. It is sealed pending a contract. [docs]
-
-## Open: coverage, platforms and hygiene
-
-- [ ] Inode, content and mount-namespace file identity. Matching is by literal path. [docs]
-- [ ] `sendto` and `recvfrom` hooks. [docs]
-- [ ] macOS ESF: releases are tools-only, every AUTH event is answered ALLOW, cgo path unvalidated. [code]
-- [ ] Windows eBPF programs built and run in CI. The Windows workflow does not build them. [code]
-- [ ] Vulnerability scanning on every CI run. `ci.yml` has none; scans run only in `release.yml`. [code]
-- [ ] `dependabot.yml` or `renovate.json`. Neither exists. [code]
-- [ ] SECURITY.md response-time commitment. It states none. [code]
-- [ ] Remove the committed `tests/release/__pycache__/test_release.cpython-314.pyc` and ignore `__pycache__`. [code]
-
-## Suggested order
-
-1. Enable branch protection and make releases depend on CI.
-2. Whole-daemon VM evidence for the generation path; decide on making it default.
-3. Wire workload identity into routing, with a multi-node real-cluster test.
-4. Rollout actuator and rollback using acknowledged telemetry.
-5. Load and soak tests under pod limits; HA or backup-restore for fleet state.
-6. Cross-platform items only after the Linux and Kubernetes gates pass.
+- [x] Same-run tested artifacts, native archive and image smoke tests, scans,
+  SBOMs and provenance. The latest published release is
+  [v0.4.2](RELEASE_SUPPORT.md#release-history-note--v041-skipped-v042-current).
+- [x] Merge the Debian overlay refresh in [PR #74](https://github.com/yasindce1998/Warmor/pull/74)
+  after both controller scans passed in [Release validation](https://github.com/yasindce1998/Warmor/actions/runs/46582627010)
+  at `eae8f41`. The [previous scheduled run](https://github.com/yasindce1998/Warmor/actions/runs/46450538237)
+  predates this fix.
+- [x] Wire both publishers to the exact-tag LSM, daemon and supervised-host
+  outcomes. The [hosted PR run](https://github.com/yasindce1998/Warmor/actions/runs/46582626909)
+  built Linux 6.1.188 on a cache miss, downloaded the same-run artifact, and
+  passed the daemon outcomes.
+- [ ] Validate the new publishing gates on an authorized release tag. The tag
+  calls and publishers are intentionally skipped by PR validation.
+- [ ] Configure and verify protected branches and immutable release tags. GitHub
+  reported unprotected `main` and no repository rulesets on 2026-12-01. See
+  [repository prerequisites](RELEASING.md#mandatory-repository-prerequisites).
+- [ ] Qualify native Windows eBPF and macOS ESF before advertising blocking on
+  those platforms. Native ARM64 artifact smoke tests do not establish ARM64
+  Kubernetes enforcement.

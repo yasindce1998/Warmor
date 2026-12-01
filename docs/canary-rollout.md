@@ -9,7 +9,7 @@ gradually shift agents to a new policy version and abort back to the baseline.
 
 1. A rollout is created with a target percentage. Agents are assigned to the canary (new policy) or baseline (current policy) cohort via a consistent hash: the first four bytes of `sha256(rolloutID + ":" + agentID)` are read as a big-endian `uint32`, then taken modulo 100.
 2. *(Library only, not wired.)* The `CanaryAnalyzer` is designed to record every policy decision (allow/deny) for both cohorts.
-3. *(Library only, not wired.)* Once the observation window elapses and both cohorts have enough samples, it compares deny rates. If the canary deny rate exceeds baseline by more than `MaxDenyRateDelta`, the rollout is flagged as degraded or automatically rolled back.
+3. *(Library only, not wired.)* Once the observation window elapses and both cohorts have enough samples, the analyzer can compare deny rates and request an abort. The server does not run this cycle automatically.
 
 ### Verdict States
 
@@ -86,7 +86,10 @@ Setting percentage to `100` completes the rollout.
 DELETE /api/v1/admin/rollouts/{id}
 ```
 
-Reverts all agents to the baseline policy version.
+Restores the baseline assignment for agents in this rollout. They pick it up on
+their next poll; the abort response is not an activation acknowledgement. Use the
+[manual recovery procedure](POLICY_SERVER_STATE.md#recover-a-failed-fleet-rollout)
+to verify convergence.
 
 ## Auto-Rollback Behavior (library only, not wired)
 
@@ -95,34 +98,35 @@ In the library, when `auto_rollback` is enabled, the `CanaryAnalyzer.Evaluate()`
 1. Wait until both cohorts reach `min_sample_size` decisions.
 2. Wait until `observation_window` has elapsed since rollout start.
 3. Compute `delta = canary_deny_rate - baseline_deny_rate`.
-4. If `delta > max_deny_rate_delta`, call `AbortRollout` to immediately revert all agents to the previous policy version. The verdict is set to `rolled-back`.
+4. If `delta > max_deny_rate_delta`, call `AbortRollout` to restore the baseline assignment. The verdict can become `rolled-back` before agents poll and acknowledge it.
 
 If `auto_rollback` is false, the verdict becomes `degraded` but the rollout continues. Operators can then manually abort or adjust percentage via the API.
 
 ## Typical Workflow
 
 ```bash
+BASE_URL=https://policy.example.com:8443
 AUTH="Authorization: Bearer $ADMIN_TOKEN"   # JWT with role "admin"
 
 # 1. Stage the new policy version (path relative to --policy-dir); "stage"
 #    stores it as version 2 without serving it to any agent yet
-curl -X PUT http://localhost:8443/api/v1/admin/policies/myapp -H "$AUTH" \
+curl --fail-with-body -X PUT "$BASE_URL/api/v1/admin/policies/myapp" -H "$AUTH" \
   -d '{"wasm_path":"myapp-v2.wasm","stage":true}'
 
 # 2. Create rollout at 10% (target_version defaults to the latest version)
-curl -X POST http://localhost:8443/api/v1/admin/rollouts -H "$AUTH" \
+curl --fail-with-body -X POST "$BASE_URL/api/v1/admin/rollouts" -H "$AUTH" \
   -d '{"id":"v2-canary","policy_id":"myapp","target_version":2,"percentage":10}'
 
 # 3. Monitor the canary cohort yourself (logs/metrics); if healthy, ramp up
-curl -X PUT http://localhost:8443/api/v1/admin/rollouts/v2-canary -H "$AUTH" \
+curl --fail-with-body -X PUT "$BASE_URL/api/v1/admin/rollouts/v2-canary" -H "$AUTH" \
   -d '{"percentage":50}'
 
 # 4. Complete rollout: version 2 becomes the policy's active version
-curl -X PUT http://localhost:8443/api/v1/admin/rollouts/v2-canary -H "$AUTH" \
+curl --fail-with-body -X PUT "$BASE_URL/api/v1/admin/rollouts/v2-canary" -H "$AUTH" \
   -d '{"percentage":100}'
 
-# Or abort: every agent goes back to the base version
-curl -X DELETE http://localhost:8443/api/v1/admin/rollouts/v2-canary -H "$AUTH"
+# Instead of step 4, abort while the rollout is still active
+curl --fail-with-body -X DELETE "$BASE_URL/api/v1/admin/rollouts/v2-canary" -H "$AUTH"
 ```
 
 The server keeps every uploaded version. While a rollout is active the canary
