@@ -14,7 +14,7 @@ go_with_worktree_vcs() {
 }
 
 usage() {
-  echo 'Usage: tests/integration/run-outcomes.sh [--build-only] [--policy-host [--atomic-generations]]'
+  echo 'Usage: tests/integration/run-outcomes.sh [--build-only] [--policy-host [--atomic-generations] | --release-archive FILE]'
   echo 'Requires Go, Rust wasm32-unknown-unknown; full run also needs vimto and QEMU.'
   echo 'Optional: VIMTO=/path/to/vimto KERNEL=/absolute/vmlinuz-or-OCI-reference'
   echo 'WARMOR_OUTCOME_EXPECT_KERNEL=VERSION requires a matching booted kernel release.'
@@ -22,17 +22,31 @@ usage() {
 BUILD_ONLY=false
 POLICY_HOST=false
 ATOMIC=false
+RELEASE_ARCHIVE=""
 # vimto executes the exact prepared, hashed test binaries, not a second build.
-for arg in "$@"; do
-  case "$arg" in
+while (( $# )); do
+  case "$1" in
     --build-only) ! "$BUILD_ONLY" || exit 2; BUILD_ONLY=true ;;
     --policy-host) ! "$POLICY_HOST" || exit 2; POLICY_HOST=true ;;
     --atomic-generations) ! "$ATOMIC" || exit 2; ATOMIC=true ;;
+    --release-archive)
+      if [[ -n "$RELEASE_ARCHIVE" || $# -lt 2 || -z "$2" ]]; then usage >&2; exit 2; fi
+      RELEASE_ARCHIVE="$2"
+      shift ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
+  shift
 done
 if "$ATOMIC" && ! "$POLICY_HOST"; then usage >&2; exit 2; fi
+if [[ -n "$RELEASE_ARCHIVE" ]]; then
+  if "$POLICY_HOST"; then usage >&2; exit 2; fi
+  if [[ "$(uname -sm)" != 'Linux x86_64' || ! -f "$RELEASE_ARCHIVE" ||
+        ! "$(basename -- "$RELEASE_ARCHIVE")" =~ ^warmor-[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?-linux-amd64\.tar\.gz$ ]]; then
+    echo 'error: --release-archive requires an existing Linux AMD64 Warmor tarball on a Linux AMD64 runner' >&2
+    exit 2
+  fi
+fi
 # Inherited controls must never silently alter the legacy gate.
 unset WARMOR_OUTCOME_POLICY_HOST WARMOR_OUTCOME_ATOMIC_GENERATIONS
 unset WARMOR_TEST_HOST_PHASE_SOCKET WARMOR_TEST_HOST_PHASE_DIGESTS
@@ -62,7 +76,24 @@ echo "Outcome artifacts: $ARTIFACTS (retained on success and failure)"
 export CGO_ENABLED=0
 export WARMOR_OUTCOME_ARTIFACTS="$ARTIFACTS"
 git rev-parse HEAD > "$ARTIFACTS/source-sha.txt"
-if "$POLICY_HOST"; then
+if [[ -n "$RELEASE_ARCHIVE" ]]; then
+  package="$(basename -- "${RELEASE_ARCHIVE%.tar.gz}")"
+  stage="$(mktemp -d)"
+  trap 'rm -rf -- "$stage"' EXIT
+  mkdir "$stage/archives"
+  RELEASE_ARCHIVE="$(realpath -- "$RELEASE_ARCHIVE")"
+  sha256sum -- "$RELEASE_ARCHIVE" > "$ARTIFACTS/release-archive.sha256"
+  cp -- "$RELEASE_ARCHIVE" "$stage/archives/$package.tar.gz"
+  cmp -- "$RELEASE_ARCHIVE" "$stage/archives/$package.tar.gz"
+  python3 scripts/release-extract.py "$stage/archives" "$stage/extracted"
+  (
+    cd "$stage/extracted/$package"
+    # Check the specific member without treating manifest paths as instructions.
+    grep -Fx -- "$(sha256sum warmor-daemon)" SHA256SUMS >/dev/null
+    test -x warmor-daemon
+    install -m 0755 warmor-daemon "$ARTIFACTS/warmor-daemon"
+  )
+elif "$POLICY_HOST"; then
   # Explicit test-only paired protocol: production/release builds omit it.
   go_with_worktree_vcs build -tags policyhost_phaseproof -o "$ARTIFACTS/warmor-daemon" ./cmd/warmor-daemon
   go_with_worktree_vcs build -tags policyhost_phaseproof -o "$ARTIFACTS/warmor-policy-host" ./cmd/warmor-policy-host
@@ -83,6 +114,7 @@ WARMOR_OUTCOME_PREPARE=1 "$ARTIFACTS/outcomes.test" \
   echo "kernel=$KERNEL"
   echo "expected_kernel_release=${WARMOR_OUTCOME_EXPECT_KERNEL:-unspecified}"
   echo "policy_host=$POLICY_HOST atomic_generations=$ATOMIC"
+  echo "release_archive=${RELEASE_ARCHIVE:-none}"
   echo "test_only_phase_profile=$POLICY_HOST (no deadline changes; paired load barrier before real compilation)"
   echo 'BPF objects below are the exact go:embed inputs used by both binaries.'
 } > "$ARTIFACTS/build-info.txt"
@@ -123,4 +155,7 @@ if [[ -n "${WARMOR_OUTCOME_EXPECT_KERNEL:-}" ]]; then
 fi
 if "$POLICY_HOST"; then
   bash tests/integration/check-host-outcomes.sh "$ARTIFACTS/outcomes.log"
+fi
+if [[ -n "$RELEASE_ARCHIVE" ]]; then
+  sha256sum --check --strict "$ARTIFACTS/release-archive.sha256"
 fi

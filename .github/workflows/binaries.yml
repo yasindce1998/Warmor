@@ -32,7 +32,7 @@ env:
 
 jobs:
   build:
-    timeout-minutes: 30
+    timeout-minutes: 40
     runs-on: ${{ inputs.runner }}
     outputs:
       name: binaries-${{ inputs.goos }}-${{ inputs.goarch }}
@@ -68,7 +68,11 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go test -mod=readonly -short -count=1 ./...
+      - name: Verify checked-in BPF inputs for Linux archives
+        if: inputs.goos == 'linux'
+        run: bash tests/integration/check-release-bpf-inputs.sh "$GITHUB_SHA"
       - name: Build and smoke-test archive payload
+        id: archive
         env:
           VERSION: ${{ inputs.version }}
           GOOS: ${{ inputs.goos }}
@@ -76,12 +80,51 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           bash scripts/release-build.sh
+          extension=tar.gz
+          if [[ "$GOOS" == windows ]]; then extension=zip; fi
+          archive="dist/warmor-${VERSION}-${GOOS}-${GOARCH}.${extension}"
+          test -s "$archive"
+          echo "path=$archive" >> "$GITHUB_OUTPUT"
+      - name: Install Linux AMD64 outcome VM dependencies
+        if: inputs.goos == 'linux' && inputs.goarch == 'amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 iproute2
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo VIMTO_DISABLE_KVM=1 >> "$GITHUB_ENV"
+          fi
+          CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
+      - name: Run standalone daemon outcomes on the Linux AMD64 archive payload
+        if: inputs.goos == 'linux' && inputs.goarch == 'amd64'
+        env:
+          RELEASE_ARCHIVE_PATH: ${{ steps.archive.outputs.path }}
+          KERNEL: ghcr.io/cilium/ci-kernels:stable-selftests
+          XDG_CACHE_HOME: ${{ runner.temp }}/warmor-packaged-daemon-cache
+        run: bash tests/integration/run-outcomes.sh --release-archive "$RELEASE_ARCHIVE_PATH"
+      - name: Retain packaged-daemon VM evidence
+        if: always() && inputs.goos == 'linux' && inputs.goarch == 'amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packaged-daemon-outcomes-linux-amd64
+          path: |
+            tests/integration/artifacts/run.*/build-info.txt
+            tests/integration/artifacts/run.*/source-sha.txt
+            tests/integration/artifacts/run.*/release-archive.sha256
+            tests/integration/artifacts/run.*/SHA256SUMS
+            tests/integration/artifacts/run.*/*.log
+            tests/integration/artifacts/run.*/*-status.txt
+            tests/integration/artifacts/run.*/outcome-success.txt
+            tests/integration/artifacts/run.*/*.ndjson
+            tests/integration/artifacts/run.*/*.metrics
+            tests/integration/artifacts/run.*/marker-*
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: upload
         with:
           name: binaries-${{ inputs.goos }}-${{ inputs.goarch }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
+          path: ${{ steps.archive.outputs.path }}
           if-no-files-found: error
           retention-days: 7

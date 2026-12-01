@@ -182,6 +182,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('bash scripts/release-check-ref.sh tag\n          helm push', workflow)
         self.assertIn('bash scripts/release-check-ref.sh tag\n          gh release create', workflow)
 
+    def test_linux_amd64_vm_tests_the_only_archive_uploaded(self):
+        workflow = (ROOT / ".github/workflows/binaries.yml").read_text()
+        self.assertNotIn("continue-on-error:", workflow)
+        build, vm, upload = [workflow.index(step) for step in (
+            "id: archive", "- name: Run standalone daemon outcomes", "id: upload",
+        )]
+        self.assertLess(build, vm)
+        self.assertLess(vm, upload)
+        self.assertIn('echo "path=$archive" >> "$GITHUB_OUTPUT"', workflow[build:vm])
+        self.assertIn("if: inputs.goos == 'linux' && inputs.goarch == 'amd64'\n", workflow[vm:])
+        self.assertIn("RELEASE_ARCHIVE_PATH: ${{ steps.archive.outputs.path }}", workflow[vm:upload])
+        self.assertIn('run: bash tests/integration/run-outcomes.sh --release-archive "$RELEASE_ARCHIVE_PATH"',
+                      workflow[vm:upload])
+        self.assertIn("path: ${{ steps.archive.outputs.path }}\n", workflow[upload:])
+        self.assertNotIn("if:", workflow[upload:])
+
     def test_scheduled_and_all_pr_validation_cannot_publish(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         triggers = workflow.split("permissions:", 1)[0]

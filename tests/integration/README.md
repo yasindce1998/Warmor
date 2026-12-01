@@ -38,6 +38,12 @@ For systems with a small/memory-backed `/tmp`, put the OCI cache on persistent d
 XDG_CACHE_HOME="$HOME/.cache/warmor-outcomes" bash tests/integration/run-outcomes.sh
 ```
 
+To exercise a locally built Linux AMD64 release archive, pass
+`--release-archive dist/warmor-VERSION-linux-amd64.tar.gz`. The harness checks
+the extracted daemon against the archive manifest, runs the same standalone
+VM suite, and retains the archive and daemon hashes with a fresh set of VM
+logs. This option cannot be combined with `--policy-host`.
+
 The guest runs controlled executables in its private `/var/tmp` overlay, so a checkout under a mode-0700 host home directory does not require weakening host permissions. No host secret paths or service-account tokens are created or touched.
 
 ### Safe local validation without a VM
