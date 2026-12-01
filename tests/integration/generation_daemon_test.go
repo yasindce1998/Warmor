@@ -435,6 +435,9 @@ func TestDaemonGenerationOutcomes(t *testing.T) {
 	other.runAllowed(t, "first-denied", "outside-baseline", 0)
 	f.runAllowed(t, "allowed", "generation-baseline-A", 0)
 	f.runAllowed(t, "reload-denied", "generation-baseline-B", 0)
+	t.Run("fleet-backup-restore-and-manual-abort", func(t *testing.T) {
+		testFleetBackupRecovery(t, f)
+	})
 	t.Run("release-compiled-reload-LKG-and-idle-shutdown", func(t *testing.T) {
 		// No test tags, control flag, profile record or fault hook is needed
 		// for real successful reload/LKG/prevention/clean-shutdown outcomes.
