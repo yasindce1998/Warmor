@@ -199,11 +199,22 @@ Release binaries have neither the flag nor the fault field. No fixture uses a
 host enforcing path, and the harness kill can never be reported as a clean
 shutdown or an EPERM prevention.
 
-**Remaining gaps after this sprint:** there is still no proof of physical
-crash/power-loss continuity (unpinned maps and restart adoption are not
-exercised), no multi-node/controller/fleet-at-scale proof (the fleet fixture is a
-single in-guest client/server), no signed fleet assignment or supervised Host
-combination in this generation suite,
-no packet-level network prevention, and no operations outside the tested
-exec/file cases. Local oracle and compile success without a live non-skipped VM
-run remains infrastructure-blocked evidence, not an enforcement pass.
+### Fleet backup restore and manual abort
+
+The strict `fleet-backup-restore-and-manual-abort` fixture starts two normal
+daemon binaries with atomic generation activation in separate cgroups in the
+same VM. It creates a 50% rollout over authenticated HTTPS, verifies that the
+canary and baseline acknowledge different revisions, and checks nonroot exec
+outcomes in both cgroups. It stops the reference policy server and closes its
+durable store, then restores a copy of the snapshot on the same endpoint without
+the original upload files. Both agents must continue enforcing their current
+policies during the outage. After restore and after the manual abort, both must
+send fresh heartbeats with the correct policy ID, version and digest and no
+activation error. The test checks `EPERM` and successful execution after rollback
+and after a clean canary restart with the server offline. The retained artifacts
+include the acknowledgements, operation markers and daemon logs.
+
+**Remaining gaps:** physical crash/power-loss continuity, multi-node recovery
+with the controller, fleet-at-scale recovery, signed fleet assignment and
+supervised Host combinations, packet-level network prevention, and operations
+outside the tested exec/file cases. A build-only run does not verify enforcement.
