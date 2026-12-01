@@ -4,8 +4,8 @@
 > `b1cbb53` (2026-11-13). Findings, evidence, priorities, acceptance criteria and
 > the original next-batch recommendation below are preserved, not silently
 > rewritten as current defects or completed work. The implementation-progress
-> section is an earlier checkpoint. For current merged-main status, see
-> [STATUS.md](STATUS.md).
+> section is an earlier checkpoint. See the [readiness checklist](PRODUCTION_READINESS_CHECKLIST.md)
+> for open and completed items and [STATUS.md](STATUS.md) for the feature inventory.
 
 ## Recommendation
 

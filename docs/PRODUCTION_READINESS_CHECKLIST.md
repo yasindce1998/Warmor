@@ -1,0 +1,76 @@
+# Production-readiness checklist
+
+**Warmor is not production-ready.** The target is a workload-scoped Linux and
+Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
+acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
+Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
+
+## Gate 1: standalone Linux enforcement — partial
+
+- [x] Strict policies, real argv/operation matching, and invalid WASM verdicts
+  rejected before caching or kernel writeback.
+- [x] Exact structured kernel keys, global audit override, pidfd-verified
+  termination, and distinct decisions, prevention and termination outcomes.
+- [x] [Whole-daemon prevention and termination](https://github.com/yasindce1998/Warmor/actions/runs/46586891535)
+  passed on stable and 6.1.188. [Generation reload/recovery and hook tests](https://github.com/yasindce1998/Warmor/actions/runs/46586891469)
+  passed on 6.1.188 and 6.18.53. [Supervised host tests](https://github.com/yasindce1998/Warmor/actions/runs/46586891603)
+  passed in both map modes with signed policy artifacts.
+- [x] Tracepoint drop counters, capture-quality flags and policy controls,
+  bounded tracepoint/LSM correlation, and opt-in refusal on LSM event loss.
+- [ ] Resolve the default reload's allow-on-miss window. Atomic activation is
+  opt-in; prove recovery across crashes and resolve its incompatibility with
+  signed fleet assignments and acknowledged telemetry before expanding support.
+- [ ] Qualify compilation resource isolation for deployment. Hermetic builds
+  and supervision do not establish hard CPU/RSS limits on the default path.
+- [ ] Qualify coverage beyond literal path identities and existing socket hooks.
+  Inode/content/mount-namespace identity and `sendto`/`recvfrom` are not covered.
+
+## Gate 2: workload-scoped Kubernetes beta — blocked
+
+- [x] Audit-first Helm profile, posture/probe checks, dynamic cgroup discovery,
+  controller last-known-good publication and kind smoke coverage.
+- [x] Opt-in authenticated receipts for exact loaded publications. They are node
+  self-reports; default CR status describes publication.
+- [ ] Wire verified runtime identity and policy selection into event-time
+  userspace and kernel routing. Every pod selector still stays `Pending`.
+- [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
+  including creation/deletion, identity churn, restarts, API outage and chart/CRD
+  upgrades. Cover supported runtimes, CNIs, cgroup drivers and architectures.
+- [ ] Validate receipt acceptance on real nodes and address the controller's
+  unsigned mutable publication and single-writer operation.
+
+## Gate 3: production fleet — partial
+
+- [x] Agent principal binding, authenticated TLS, durable local fleet state,
+  full revision identity, activation acknowledgement and manual rollouts.
+- [x] Opt-in signed assignments with replay protection and bounded canary
+  decision-telemetry APIs.
+- [ ] Verify automatic rollback end to end using attributable, acknowledged
+  outcomes. No automatic rollback actuator is enabled.
+- [x] Document [manual rollback and acknowledgement checks](POLICY_SERVER_STATE.md#recover-a-failed-fleet-rollout).
+- [ ] Run a fleet recovery drill covering server, controller and agents after
+  backup restore; qualify the single-writer store for expected fleet size.
+- [ ] Measure load, loss and soak budgets under actual pod limits. Recordings
+  and drop counters provide partial evidence; sinks remain best-effort.
+
+## Release controls
+
+- [x] Same-run tested artifacts, native archive and image smoke tests, scans,
+  SBOMs and provenance. The latest published release is
+  [v0.4.2](RELEASE_SUPPORT.md#release-history-note--v041-skipped-v042-current).
+- [x] Merge the Debian overlay refresh in [PR #74](https://github.com/yasindce1998/Warmor/pull/74)
+  after both controller scans passed in [Release validation](https://github.com/yasindce1998/Warmor/actions/runs/46582627010)
+  at `eae8f41`. The [previous scheduled run](https://github.com/yasindce1998/Warmor/actions/runs/46450538237)
+  predates this fix.
+- [x] Wire both publishers to the exact-tag LSM, daemon and supervised-host
+  outcomes. The [hosted PR run](https://github.com/yasindce1998/Warmor/actions/runs/46582626909)
+  built Linux 6.1.188 on a cache miss, downloaded the same-run artifact, and
+  passed the daemon outcomes.
+- [ ] Validate the new publishing gates on an authorized release tag. The tag
+  calls and publishers are intentionally skipped by PR validation.
+- [ ] Configure and verify protected branches and immutable release tags. GitHub
+  reported unprotected `main` and no repository rulesets on 2026-12-01. See
+  [repository prerequisites](RELEASING.md#mandatory-repository-prerequisites).
+- [ ] Qualify native Windows eBPF and macOS ESF before advertising blocking on
+  those platforms. Native ARM64 artifact smoke tests do not establish ARM64
+  Kubernetes enforcement.

@@ -1,6 +1,8 @@
 # Experimental combined generation activation
 
-Status: **OFF by default; review and whole-daemon VM evidence still required**.
+Status: **OFF by default.** The [whole-daemon generation gate](generation-daemon-vm.md)
+has passed on the tested VM kernels. Default deployment and crash/power-loss
+continuity remain open.
 The option is `--experimental-atomic-generations --require-lsm`. Linux BPF LSM
 and already compiled WASM candidates are mandatory. Audit/learning normalization
 is unchanged. Workload coordinator/selector routing is **not** connected here.
@@ -231,13 +233,11 @@ flush, canceled delivery, old lease drain, stale writeback, candidate cleanup,
 precommit failure, uncertain disk retry, changed assignments, changed candidate
 bytes, shutdown/cancellation and retirement failure. No BPF is attached by them.
 
-Strict generation VM fixtures and non-skippable PASS oracle from `995fde6` are
-retained unchanged for Linux 6.1/6.18, alongside PR41 deadline/context harness
-fixes. They test kernel/API behavior, **not the combined daemon**. This integration
-does not claim they ran locally. Before promoting this option: run the strict
-kernel fixtures and add/execute whole-daemon VM reload/failure tests on both
-supported kernels, including durable faults, concurrent old/new events/actions,
-NO_WAKEUP flush, sustained default-deny, bounded memory and shutdown. Filesystem
+The original integration checkpoint retained the strict kernel/API fixtures and
+non-skippable PASS oracle from `995fde6` for Linux 6.1/6.18, alongside PR41
+deadline and context harness fixes. It did not run them locally. Later,
+[whole-daemon VM jobs](generation-daemon-vm.md)
+covered reload, captured old/new work, fault recovery and shutdown. Filesystem
 fault injection is not physical power-loss validation. Startup attachment before
 initial generation preparation and downtime/restart protection are not made
 transactional. Configuration outside the generation map (enforce/audit switch,
