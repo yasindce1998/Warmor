@@ -27,28 +27,36 @@ var (
 	capacityHistory  = flag.String("fleet-history", "", "directory of .wasm revisions, applied in filename order to one policy")
 )
 
+func TestDurableHeartbeatTLSSmoke(t *testing.T) {
+	runDurableHeartbeatTLS(t, 4, 2, 2, 0, "")
+}
+
 // TestDurableHeartbeatTLSCapacity drives the real authenticated heartbeat
 // handler over loopback TLS and reads the resulting durable state after reopen.
 // TMPDIR selects storage; the test never opens a deployment state file.
 func TestDurableHeartbeatTLSCapacity(t *testing.T) {
-	agents, rounds, burst, interval := *capacityAgents, *capacityRounds, *capacityBurst, *capacityInterval
-	if agents == 0 {
+	if *capacityAgents == 0 {
 		t.Skip("set -fleet-agents to run the opt-in fleet capacity test")
 	}
+	runDurableHeartbeatTLS(t, *capacityAgents, *capacityRounds, *capacityBurst, *capacityInterval, *capacityHistory)
+}
+
+func runDurableHeartbeatTLS(t *testing.T, agents, rounds, burst int, interval time.Duration, historyDir string) {
+	t.Helper()
 	limits := DefaultStoreLimits()
 	if agents < 1 || agents > limits.MaxAgents || rounds < 1 || rounds > 1000000/agents || burst < 1 || burst > min(256, agents) || interval < 0 || interval > time.Minute {
 		t.Fatal("invalid fleet test parameters (max 1,000,000 requests, 256 concurrent, 1 minute between bursts)")
 	}
 	modules := []string{"../wasm/testdata/allow_policy.wasm"}
-	if *capacityHistory != "" {
+	if historyDir != "" {
 		modules = nil
-		entries, err := os.ReadDir(*capacityHistory)
+		entries, err := os.ReadDir(historyDir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, entry := range entries {
 			if entry.Type().IsRegular() && filepath.Ext(entry.Name()) == ".wasm" {
-				modules = append(modules, filepath.Join(*capacityHistory, entry.Name()))
+				modules = append(modules, filepath.Join(historyDir, entry.Name()))
 			}
 		}
 		if len(modules) == 0 {
