@@ -660,6 +660,17 @@ func (f *outcomeFixture) activePolicy(t *testing.T, name, source string) string 
 
 func TestDaemonOutcomes(t *testing.T) {
 	requireOutcomeVM(t) // Must precede any daemon start or BPF operation.
+	if want := os.Getenv("WARMOR_OUTCOME_EXPECT_KERNEL"); want != "" {
+		release, err := os.ReadFile("/proc/sys/kernel/osrelease")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.TrimSpace(string(release))
+		if got != want && !strings.HasPrefix(got, want+"-") {
+			t.Fatalf("wrong kernel booted: got %q, want %q (optionally with a local version suffix)", got, want)
+		}
+		t.Logf("Verified guest kernel release %s", got)
+	}
 	verifyPreparedHashes(t)
 	t.Cleanup(func() {
 		if !t.Failed() {

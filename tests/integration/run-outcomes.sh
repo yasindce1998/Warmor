@@ -17,6 +17,7 @@ usage() {
   echo 'Usage: tests/integration/run-outcomes.sh [--build-only] [--policy-host [--atomic-generations]]'
   echo 'Requires Go, Rust wasm32-unknown-unknown; full run also needs vimto and QEMU.'
   echo 'Optional: VIMTO=/path/to/vimto KERNEL=/absolute/vmlinuz-or-OCI-reference'
+  echo 'WARMOR_OUTCOME_EXPECT_KERNEL=VERSION requires a matching booted kernel release.'
 }
 BUILD_ONLY=false
 POLICY_HOST=false
@@ -80,6 +81,7 @@ WARMOR_OUTCOME_PREPARE=1 "$ARTIFACTS/outcomes.test" \
   go version
   rustc --version
   echo "kernel=$KERNEL"
+  echo "expected_kernel_release=${WARMOR_OUTCOME_EXPECT_KERNEL:-unspecified}"
   echo "policy_host=$POLICY_HOST atomic_generations=$ATOMIC"
   echo "test_only_phase_profile=$POLICY_HOST (no deadline changes; paired load barrier before real compilation)"
   echo 'BPF objects below are the exact go:embed inputs used by both binaries.'
@@ -115,6 +117,10 @@ WARMOR_OUTCOME_VM=1 bash tests/integration/run-vm.sh outcomes "$ARTIFACTS" \
 # A skipped/mis-selected suite must not turn a successful go-test exit into
 # enforcement proof. The guest writes this only after every outcome/cleanup.
 grep -qx 'whole-daemon outcomes passed in vimto' "$ARTIFACTS/outcome-success.txt"
+if [[ -n "${WARMOR_OUTCOME_EXPECT_KERNEL:-}" ]]; then
+  # Require confirmation from the guest even if the launcher drops the env var.
+  grep -Fq 'Verified guest kernel release ' "$ARTIFACTS/outcomes.log"
+fi
 if "$POLICY_HOST"; then
   bash tests/integration/check-host-outcomes.sh "$ARTIFACTS/outcomes.log"
 fi

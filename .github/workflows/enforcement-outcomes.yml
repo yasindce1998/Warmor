@@ -14,7 +14,11 @@ on:
       - 'tests/integration/**'
       - 'tests/e2e_enforcement_test.sh'
       - '.github/workflows/enforcement-outcomes.yml'
+      - '.github/workflows/daemon-outcome-vm.yml'
+      - '.github/workflows/ima-kernel.yml'
       - '.github/workflows/ci.yml'
+      - 'ci/kernel/**'
+      - 'scripts/build-ci-kernel.sh'
   push:
     branches: [main]
     paths:
@@ -28,96 +32,39 @@ on:
       - 'tests/integration/**'
       - 'tests/e2e_enforcement_test.sh'
       - '.github/workflows/enforcement-outcomes.yml'
+      - '.github/workflows/daemon-outcome-vm.yml'
+      - '.github/workflows/ima-kernel.yml'
       - '.github/workflows/ci.yml'
+      - 'ci/kernel/**'
+      - 'scripts/build-ci-kernel.sh'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: enforcement-outcomes-${{ github.ref }}
+  group: ${{ github.workflow }}-enforcement-outcomes-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  ima-kernel:
+    uses: ./.github/workflows/ima-kernel.yml
+    with:
+      version: '6.1.188'
+      artifact-name: outcomes-ima-kernel-6.1.188
+
+  # Run the stable channel independently; a cold IMA build cannot delay it.
+  stable-outcomes:
+    uses: ./.github/workflows/daemon-outcome-vm.yml
+    with:
+      kernel: ghcr.io/cilium/ci-kernels:stable-selftests
+      evidence-name: daemon-enforcement-outcomes-stable
+
   whole-daemon-outcomes:
-    name: Whole-daemon prevention and termination (${{ matrix.version }})
-    # Match lsm-test.yml's ima-kernel runner so actions/cache restores the
-    # exact kernel image that workflow built for 6.1.188.
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: stable
-            kernel: ghcr.io/cilium/ci-kernels:stable-selftests
-            minor: ''
-          - version: '6.1.188'
-            kernel: ${{ github.workspace }}/kernel-out/vmlinuz
-            minor: '6.1'
-    env:
-      KERNEL: ${{ matrix.kernel }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Restore cached 6.1.188 IMA kernel built by lsm-test.yml
-        if: matrix.version == '6.1.188'
-        uses: actions/cache/restore@v4
-        with:
-          path: kernel-out
-          key: ima-kernel-6.1.188-${{ hashFiles('ci/kernel/**', 'scripts/build-ci-kernel.sh') }}
-      - name: Require the restored 6.1.188 kernel image
-        if: matrix.version == '6.1.188'
-        run: test -f kernel-out/vmlinuz
-      - name: Use the absolute kernel path for vimto
-        if: matrix.version == '6.1.188'
-        run: echo "KERNEL=$GITHUB_WORKSPACE/kernel-out/vmlinuz" >> "$GITHUB_ENV"
-      - name: Configure VM cache outside the shared checkout
-        run: |
-          mkdir -p "$RUNNER_TEMP/warmor-outcome-cache"
-          echo "XDG_CACHE_HOME=$RUNNER_TEMP/warmor-outcome-cache" >> "$GITHUB_ENV"
-      - name: Install VM and BPF build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 clang llvm libbpf-dev gcc-multilib iproute2
-          if [ -e /dev/kvm ]; then
-            sudo chmod a+rw /dev/kvm
-          else
-            echo VIMTO_DISABLE_KVM=1 >> "$GITHUB_ENV"
-          fi
-          CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
-      - name: Install policy compilation target
-        run: |
-          # Pin to the release toolchain: rustc is part of the compiled-policy identity.
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup default 1.100.0
-          rustup target add wasm32-unknown-unknown
-      - name: Validate harness oracles and syntax without enforcement
-        run: |
-          bash -n tests/e2e_enforcement_test.sh tests/integration/run-outcomes.sh tests/integration/run-vm.sh
-          go test -race -count=1 ./tests/integration
-      - name: Regenerate embedded BPF from this revision
-        env:
-          BPF2GO_CFLAGS: -D__TARGET_ARCH_x86 -mcpu=v1
-        run: go generate ./internal/ebpf
-      - name: Run whole-daemon outcomes in disposable VM only
-        run: bash tests/integration/run-outcomes.sh
-      - name: Retain outcome evidence even on failure
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: daemon-enforcement-outcomes
-          path: |
-            tests/integration/artifacts/run.*/build-info.txt
-            tests/integration/artifacts/run.*/SHA256SUMS
-            tests/integration/artifacts/run.*/*.log
-            tests/integration/artifacts/run.*/*.txt
-            tests/integration/artifacts/run.*/*.yaml
-            tests/integration/artifacts/run.*/*.wasm
-            tests/integration/artifacts/run.*/*.ndjson
-            tests/integration/artifacts/run.*/*.metrics
-            tests/integration/artifacts/run.*/marker-*
-          if-no-files-found: warn
-          retention-days: 14
+    needs: ima-kernel
+    uses: ./.github/workflows/daemon-outcome-vm.yml
+    with:
+      kernel-artifact: outcomes-ima-kernel-6.1.188
+      kernel-version: '6.1.188'
+      evidence-name: daemon-enforcement-outcomes-6.1.188

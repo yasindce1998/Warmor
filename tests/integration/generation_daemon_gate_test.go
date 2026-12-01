@@ -492,8 +492,7 @@ func TestGenerationDaemonGateMapFaultAndRestartFixture(t *testing.T) {
 	}
 }
 
-// The outcome gate must also exercise the oldest supported kernel, using the
-// same cached IMA build the LSM workflow produces instead of a stale copy.
+// The oldest-kernel outcome must work without a cache entry from another run.
 func TestGenerationDaemonGateOutcomeWorkflowSecondKernel(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/enforcement-outcomes.yml")
 	if err != nil {
@@ -502,61 +501,40 @@ func TestGenerationDaemonGateOutcomeWorkflowSecondKernel(t *testing.T) {
 	var w struct {
 		Jobs map[string]struct {
 			Continue any `yaml:"continue-on-error"`
-			Strategy struct {
-				Matrix struct {
-					Include []struct{ Version, Kernel, Minor string }
-				}
-			}
-			Steps []struct {
-				Uses string
-				With map[string]string
-			}
+			Needs    string
+			Uses     string
+			With     map[string]string
 		}
 	}
 	if err := yaml.Unmarshal(data, &w); err != nil {
 		t.Fatal(err)
 	}
-	job, ok := w.Jobs["whole-daemon-outcomes"]
-	if !ok {
-		t.Fatal("outcome job missing")
+	stable := w.Jobs["stable-outcomes"]
+	if stable.Uses != "./.github/workflows/daemon-outcome-vm.yml" || stable.Needs != "" ||
+		stable.With["kernel"] != "ghcr.io/cilium/ci-kernels:stable-selftests" || stable.With["kernel-artifact"] != "" {
+		t.Fatal("stable VM must run independently of the IMA build")
 	}
-	if job.Continue != nil && job.Continue != false {
-		t.Fatal("second-kernel outcome matrix must not allow failure")
+	producer := w.Jobs["ima-kernel"]
+	consumer := w.Jobs["whole-daemon-outcomes"]
+	if producer.Uses != "./.github/workflows/ima-kernel.yml" || producer.With["version"] != "6.1.188" ||
+		producer.With["artifact-name"] == "" ||
+		consumer.Needs != "ima-kernel" || consumer.Uses != stable.Uses || consumer.Continue != nil ||
+		consumer.With["kernel-artifact"] != producer.With["artifact-name"] ||
+		consumer.With["kernel-version"] != producer.With["version"] || consumer.With["kernel"] != "" {
+		t.Fatal("6.1.188 VM must consume the same-run IMA kernel artifact and require that guest version")
 	}
-	seen := map[string]struct{ version, kernel, minor string }{}
-	for _, item := range job.Strategy.Matrix.Include {
-		seen[item.Version] = struct{ version, kernel, minor string }{item.Version, item.Kernel, item.Minor}
-	}
-	stable, ok := seen["stable"]
-	if !ok || !strings.Contains(stable.kernel, "ghcr.io/cilium/ci-kernels") {
-		t.Fatal("stable channel outcome entry changed")
-	}
-	old, ok := seen["6.1.188"]
-	if !ok || !strings.Contains(old.kernel, "/kernel-out/vmlinuz") || old.minor != "6.1" {
-		t.Fatal("6.1.188 outcome entry must boot the cached built IMA kernel")
-	}
-	const cacheKey = "ima-kernel-6.1.188-${{ hashFiles('ci/kernel/**', 'scripts/build-ci-kernel.sh') }}"
-	restored := false
-	for _, step := range job.Steps {
-		if step.Uses == "actions/cache/restore@v4" && step.With["key"] == cacheKey && step.With["path"] == "kernel-out" {
-			restored = true
-		}
-	}
-	if !restored {
-		t.Fatal("outcome gate does not restore the 6.1.188 IMA kernel cache built by lsm-test.yml")
-	}
-	lsm, err := os.ReadFile("../../.github/workflows/lsm-test.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lsmText := string(lsm)
-	for _, required := range []string{
-		`name: ima-kernel-${{ matrix.version }}`,
-		`version: ["6.18.53", "6.1.188"]`,
-		`key: ima-kernel-${{ matrix.version }}-${{ hashFiles('ci/kernel/**', 'scripts/build-ci-kernel.sh') }}`,
+	for name, want := range map[string][]string{
+		"ima-kernel.yml":        {"if: steps.cache.outputs.cache-hit != 'true'", `bash scripts/build-ci-kernel.sh "$KERNEL_VERSION" kernel-out`, "if-no-files-found: error"},
+		"daemon-outcome-vm.yml": {"actions/download-artifact@", "test -s kernel-out/vmlinuz", `echo "WARMOR_OUTCOME_EXPECT_KERNEL=$KERNEL_VERSION" >> "$GITHUB_ENV"`},
 	} {
-		if !strings.Contains(lsmText, required) {
-			t.Errorf("lsm-test.yml no longer provides the cached artifact: %s", required)
+		body, err := os.ReadFile("../../.github/workflows/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, required := range want {
+			if !strings.Contains(string(body), required) {
+				t.Errorf("%s is missing %s", name, required)
+			}
 		}
 	}
 }

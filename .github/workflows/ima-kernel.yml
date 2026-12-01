@@ -1,0 +1,56 @@
+name: Build IMA test kernel
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      artifact-name:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Restore or save the exact kernel build
+        id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: kernel-out
+          key: ima-kernel-noble-${{ inputs.version }}-${{ hashFiles('ci/kernel/**', 'scripts/build-ci-kernel.sh') }}
+
+      - name: Install kernel build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison bc cpio libelf-dev libssl-dev dwarves
+
+      - name: Build the configured kernel on a cache miss
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          KERNEL_VERSION: ${{ inputs.version }}
+        run: bash scripts/build-ci-kernel.sh "$KERNEL_VERSION" kernel-out
+
+      - name: Require the kernel image and configuration
+        run: |
+          test -s kernel-out/vmlinuz
+          grep -qx 'CONFIG_BPF_LSM=y' kernel-out/config
+          grep -qx 'CONFIG_IMA=y' kernel-out/config
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: kernel-out
+          if-no-files-found: error
+          retention-days: 7

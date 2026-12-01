@@ -22,7 +22,22 @@ func TestOutcomeWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var workflow struct {
-		On   map[string]any `yaml:"on"`
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := workflow.On["pull_request"]; !ok {
+		t.Fatal("outcome gate must run on pull requests")
+	}
+	if _, ok := workflow.On["workflow_call"]; !ok {
+		t.Fatal("release must be able to call the outcome gate")
+	}
+	data, err = os.ReadFile("../../.github/workflows/daemon-outcome-vm.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runner struct {
 		Jobs map[string]struct {
 			Continue bool `yaml:"continue-on-error"`
 			Steps    []struct {
@@ -32,13 +47,10 @@ func TestOutcomeWorkflow(t *testing.T) {
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal(data, &workflow); err != nil {
+	if err := yaml.Unmarshal(data, &runner); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := workflow.On["pull_request"]; !ok {
-		t.Fatal("outcome gate must run on pull requests")
-	}
-	job, ok := workflow.Jobs["whole-daemon-outcomes"]
+	job, ok := runner.Jobs["vm"]
 	if !ok || job.Continue {
 		t.Fatal("outcomes job is missing or allowed to fail")
 	}
@@ -48,7 +60,7 @@ func TestOutcomeWorkflow(t *testing.T) {
 			regenerate = true
 		}
 		if strings.Contains(step.Run, "bash tests/integration/run-outcomes.sh") {
-			if !regenerate || strings.Contains(step.Run, "--build-only") {
+			if !regenerate || step.If != "" || strings.Contains(step.Run, "--build-only") {
 				t.Fatal("CI must regenerate BPF before running real VM outcomes, not build-only")
 			}
 			runVM = true
@@ -102,6 +114,7 @@ func TestRunnerUsesPreparedBinariesInVM(t *testing.T) {
 		`"$ROOT"/internal/ebpf/*_bpf*.o`, `"$ROOT"/internal/ebpf/*_bpf*.go`,
 		`^--- PASS: TestLSM_${test} `,
 		`grep -qx 'whole-daemon outcomes passed in vimto'`,
+		`grep -Fq 'Verified guest kernel release '`,
 	} {
 		if !strings.Contains(runner, required) {
 			t.Errorf("runner must retain exact binary/object and non-skipped VM evidence: missing %s", required)
@@ -171,7 +184,7 @@ func TestVMDeadlineCoversPreGuestStartup(t *testing.T) {
 			t.Fatal("VM deadline must signal the whole launcher/QEMU process group")
 		}
 	}
-	workflow, err := os.ReadFile("../../.github/workflows/enforcement-outcomes.yml")
+	workflow, err := os.ReadFile("../../.github/workflows/daemon-outcome-vm.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

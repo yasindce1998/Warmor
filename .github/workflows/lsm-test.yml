@@ -21,6 +21,7 @@ on:
       - "pkg/api/**"
       - "cmd/warmor-daemon/**"
       - ".github/workflows/lsm-test.yml"
+      - ".github/workflows/ima-kernel.yml"
       - "ci/kernel/**"
       - "scripts/build-ci-kernel.sh"
       - "tests/integration/run-kernel-generations.sh"
@@ -49,6 +50,7 @@ on:
       - "pkg/api/**"
       - "cmd/warmor-daemon/**"
       - ".github/workflows/lsm-test.yml"
+      - ".github/workflows/ima-kernel.yml"
       - "ci/kernel/**"
       - "scripts/build-ci-kernel.sh"
       - "tests/integration/run-kernel-generations.sh"
@@ -58,17 +60,24 @@ on:
       - "tests/integration/run-vm.sh"
       - "tests/integration/workflow_test.go"
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   unit-tests:
     name: Unit Tests (exact identities, serialization)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          go-version: "1.24"
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.11'
 
       # rust-toolchain.toml pins 1.100.0; install it up front so rustup does
       # not download it lazily inside timed compiler tests.
@@ -91,9 +100,12 @@ jobs:
       BPF2GO_CC: clang-${{ matrix.clang }}
       BPF2GO_STRIP: llvm-strip-${{ matrix.clang }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
 
@@ -216,18 +228,21 @@ jobs:
             experimental: true
     continue-on-error: ${{ matrix.experimental }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          go-version: "1.24"
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.11'
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 clang llvm libbpf-dev gcc-multilib
           sudo chmod 0666 /dev/kvm
-          CGO_ENABLED=0 go install lmb.io/vimto@latest
+          CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
 
       # Keep the -type flags in sync with the //go:generate directives in
       # internal/ebpf, so the generated bindings match the committed ones.
@@ -261,40 +276,15 @@ jobs:
   # once per version and config: the result is cached.
   ima-kernel:
     name: Build IMA kernel (${{ matrix.version }})
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Current longterm, and the oldest LTS the BPF programs target.
         version: ["6.18.53", "6.1.188"]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Restore kernel cache
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: kernel-out
-          key: ima-kernel-${{ matrix.version }}-${{ hashFiles('ci/kernel/**', 'scripts/build-ci-kernel.sh') }}
-
-      - name: Install build dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential flex bison bc cpio libelf-dev libssl-dev dwarves
-
-      - name: Build kernel
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: scripts/build-ci-kernel.sh ${{ matrix.version }} kernel-out
-
-      - name: Show IMA and LSM configuration
-        run: grep -E "^CONFIG_(IMA|IMA_DEFAULT_HASH|BPF_LSM|LSM)=" kernel-out/config
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ima-kernel-${{ matrix.version }}
-          path: kernel-out
-          retention-days: 7
+    uses: ./.github/workflows/ima-kernel.yml
+    with:
+      version: ${{ matrix.version }}
+      artifact-name: ima-kernel-${{ matrix.version }}
 
   lsm-integration-ima:
     name: LSM Integration with IMA (${{ matrix.version }})
@@ -305,13 +295,16 @@ jobs:
       matrix:
         version: ["6.18.53", "6.1.188"]
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          go-version: "1.24"
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.11'
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ima-kernel-${{ matrix.version }}
           path: kernel-out
@@ -321,7 +314,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86
           sudo chmod 0666 /dev/kvm
-          CGO_ENABLED=0 go install lmb.io/vimto@latest
+          CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
 
       # The committed bindings are used as is; the bpf-compile job checks the
       # C sources still build.
@@ -349,11 +342,14 @@ jobs:
           - version: "6.18.53"
             minor: "6.18"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ima-kernel-${{ matrix.version }}
           path: kernel-out
@@ -402,7 +398,7 @@ jobs:
         run: bash tests/integration/run-lsm-hooks.sh
       - name: Retain exact inputs and VM verdict evidence even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kernel-generations-${{ matrix.version }}
           path: |
