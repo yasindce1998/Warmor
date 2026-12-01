@@ -16,17 +16,24 @@ import (
 	"github.com/yasindce1998/warmor/internal/policybuild"
 )
 
-const fakeToolWasm = "\x00asm\x01\x00\x00\x00"
+const (
+	fakeToolWasm    = "\x00asm\x01\x00\x00\x00"
+	fakeToolVersion = "rustc 1.0.0 (test fixture)"
+)
 
 func init() {
-	// Fake tools are exec'd with real cargo/rustup arguments, not test flags.
+	// Fake tools are exec'd with real toolchain arguments, not test flags.
+	if os.Getenv("WARMOR_COMPILER_TEST_HELPER") == "" {
+		return
+	}
 	name := filepath.Base(os.Args[0])
-	if os.Getenv("WARMOR_COMPILER_TEST_HELPER") != "" && (strings.HasPrefix(name, "cargo") || strings.HasPrefix(name, "rustup")) {
+	switch strings.TrimSuffix(name, ".exe") {
+	case "cargo", "rustup", "rustc":
 		TestCompilerToolHelper(nil)
 	}
 }
 
-// The test executable is also a portable, injected fake cargo/rustup. Children
+// The test executable is also a portable, injected fake toolchain. Children
 // inherit only this test's fixture environment, never select host processes.
 func TestCompilerToolHelper(t *testing.T) {
 	mode := os.Getenv("WARMOR_COMPILER_TEST_HELPER")
@@ -42,8 +49,14 @@ func TestCompilerToolHelper(t *testing.T) {
 			time.Sleep(time.Hour)
 		}
 	}
-	tool := filepath.Base(os.Args[0])
-	if strings.HasPrefix(tool, "rustup") {
+	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
+	case "rustc":
+		if len(os.Args) != 2 || os.Args[1] != "--version" {
+			os.Exit(2)
+		}
+		_, _ = io.WriteString(os.Stdout, fakeToolVersion+"\n")
+		os.Exit(0)
+	case "rustup":
 		if mode == "rustup-tree" {
 			startToolTestChild("tree-child")
 			helperPIDReady()
@@ -173,7 +186,9 @@ func fakeToolchain(t *testing.T, mode string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"cargo", "rustup"} {
+	// Build queries rustc for metadata even when the fake cargo produces the
+	// artifact. Keep that probe independent of the runner's Rust installation.
+	for _, name := range []string{"cargo", "rustup", "rustc"} {
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
@@ -304,7 +319,7 @@ func TestBuildWithOwnedToolSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata, err := policybuild.Read(data)
-	if err != nil || metadata == nil || metadata.Compiler != Identity || metadata.DefaultAction != "allow" || !strings.HasPrefix(string(data), fakeToolWasm) {
+	if err != nil || metadata == nil || metadata.Compiler != Identity || metadata.DefaultAction != "allow" || metadata.RustcVersion != fakeToolVersion || !strings.HasPrefix(string(data), fakeToolWasm) {
 		t.Fatalf("successful artifact lost compiler metadata: %+v, %v", metadata, err)
 	}
 }

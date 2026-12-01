@@ -148,7 +148,9 @@ func awaitToolExit(t *testing.T, pid int) {
 
 func awaitToolPIDs(t *testing.T, dir string, n int) []int {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
+	// Starting the owned tool and both descendants can take longer on a loaded
+	// native runner. The build test still independently enforces its deadline.
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		files, err := os.ReadDir(dir)
 		if err != nil {

@@ -276,10 +276,17 @@ func newTestEnforcer(t *testing.T, o testEnforcerOpts) (*Enforcer, *fakePlatform
 
 	plat := &fakePlatform{}
 	ectx, cancel := context.WithCancel(ctx)
+	// Keep behavioral tests bounded without making their verdicts depend on
+	// the runner meeting the production latency budget. Timeout tests set
+	// their own shorter deadline or construct the production Enforcer.
+	const testEvalTimeout = 5 * time.Second
+	evaluator := wasm.NewPolicyEvaluator(pool, "test-host")
+	evaluator.SetTimeout(testEvalTimeout)
 	e := &Enforcer{
 		platform:       plat,
 		wasmRuntime:    rt,
-		evaluator:      wasm.NewPolicyEvaluator(pool, "test-host"),
+		evaluator:      evaluator,
+		evalTimeout:    testEvalTimeout,
 		pool:           pool,
 		cache:          cache.NewDecisionCache(100, time.Minute),
 		actionHandler:  NewActionHandler(o.audit),
@@ -332,10 +339,6 @@ func isolateCacheDir(t *testing.T) string {
 func TestHandleEvent_PolicyAllow(t *testing.T) {
 	pm := &fakePolicyMap{}
 	e, _ := newTestEnforcer(t, testEnforcerOpts{policyMap: pm})
-	// Test allow/cache semantics, not the production 50ms latency bound. Keep
-	// evaluation bounded without turning hosted-runner scheduling into a deny.
-	// The looping-policy timeout and fail-closed tests retain their own budgets.
-	inProcessEvaluator(t, e).SetTimeout(5 * time.Second)
 
 	event := &api.Event{PID: 0, UID: 1000, Comm: "ls", Filename: "/usr/bin/ls", CgroupID: 7}
 	e.handleEvent(event)
@@ -398,9 +401,6 @@ func TestHandleEvent_PolicyDeny(t *testing.T) {
 
 func TestHandleEvent_PolicyLog(t *testing.T) {
 	e, _ := newTestEnforcer(t, testEnforcerOpts{})
-	// Exercise LOG semantics, not scheduler speed under native CI contention.
-	// Default and looping-policy deadline contracts have independent coverage.
-	inProcessEvaluator(t, e).SetTimeout(5 * time.Second)
 
 	e.handleEvent(&api.Event{PID: 0, UID: 1000, Comm: "python3", Filename: "/usr/bin/python3"})
 
