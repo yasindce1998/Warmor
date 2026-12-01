@@ -6,7 +6,7 @@ longer publish `latest`, moving minor tags or a repeatedly overwritten chart.
 Do not use a tag as an instruction to deploy or upgrade any production cluster.
 The workflow performs **no deployment**.
 
-Every pull request and the weekly Monday 04:17 UTC schedule run the same
+Every pull request and the weekly Monday 04:17 UTC schedule run the portable
 build/test/security gates without publication. The schedule checks the default
 branch against current vulnerability databases; PR validation also covers source
 changes that do not edit dependency manifests. Both publishers require a `push`
@@ -47,7 +47,17 @@ requires all of these jobs from the **same run**, not a previous green branch:
 - native Linux AMD64/ARM64 container builds, CLI/default-policy smoke tests and
   image vulnerability scans;
 - lint/render checks on the **packaged** chart with release-specific
-  `version`, `appVersion`, daemon and controller image tags.
+  `version`, `appVersion`, daemon and controller image tags;
+- Linux LSM (including generation/recovery and IMA), whole-daemon prevention
+  and termination, and supervised-host outcome workflows. The tag workflow
+  calls these directly before either publishing job can run. The 6.1.188 daemon
+  job uses a kernel artifact produced in the same run; on a cache miss, the
+  producer builds it from the repository configuration.
+
+Ordinary branch/PR CI remains separate from the tag workflow and should be
+required via repository protection. The tag VM runs validate the tagged source;
+they don't replace real-cluster isolation tests or establish BPF object parity
+with the packaged binaries.
 
 Archive smoke tests extract the final archive, verify its internal checksums
 and execute those extracted bytes. A stale output directory fails closed rather
@@ -161,11 +171,11 @@ Plan H's privileged Linux/Kubernetes release-readiness gates.
 
 ```bash
 python3 -m unittest discover -s tests/release -v
-actionlint .github/workflows/{release,binaries,release-image,macos-ci}.yml
+actionlint .github/workflows/{release,binaries,release-image,macos-ci,lsm-test,enforcement-outcomes,ima-kernel,daemon-outcome-vm,supervised-host-outcomes}.yml
 VERSION=9.8.7-rc.1 IMAGE_REPOSITORY=ghcr.io/example/warmor bash scripts/release-chart.sh
 ```
 
-All pull requests and the weekly schedule run the build-only gates
+All pull requests and the weekly schedule run the portable release gates
 without package/release/signing write permissions. Actual
 registry/OIDC publication and non-Linux native runners must still be verified
 by the coordinating maintainer in GitHub Actions; never simulate these as green.
