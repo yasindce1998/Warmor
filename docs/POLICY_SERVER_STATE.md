@@ -136,6 +136,14 @@ p95/p99 were 476/517 ms. Reopening the snapshot and checking all 1,000 final
 acknowledgements took 16 ms. Use this as a baseline for the test, not a fleet
 capacity limit or a production latency budget.
 
+A second local run with the same pacing and fixtures added all three reads to
+each burst (`-fleet-mixed-every=1`). All 2,000 heartbeats and 300 reads succeeded.
+Heartbeat request p95/p99 were 442/504 ms; scheduled-to-completion p99 was
+512 ms. Request p99 was 89 ms for policy lookups, 109 ms for WASM downloads,
+and 94 ms for admin agent lists (100 samples each). All 1,000 final heartbeats
+were present after reopening the snapshot. This single run does not establish
+the overhead of mixed traffic or a deployment capacity limit.
+
 ## Backup and restore
 
 Stop the server and copy `state.json` to protected backup storage. Atomic
