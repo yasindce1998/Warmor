@@ -48,8 +48,11 @@ Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
 - [ ] Verify automatic rollback end to end using attributable, acknowledged
   outcomes. No automatic rollback actuator is enabled.
 - [x] Document [manual rollback and acknowledgement checks](POLICY_SERVER_STATE.md#recover-a-failed-fleet-rollout).
-- [ ] Run a fleet recovery drill covering server, controller and agents after
-  backup restore; qualify the single-writer store for expected fleet size.
+- [ ] Run a multi-node recovery drill covering the policy server, Kubernetes
+  controller and agents after backup restore; qualify the single-writer store
+  for expected fleet size. The [generation VM suite](../tests/integration/README.md#fleet-backup-restore-and-manual-abort)
+  exercises the legacy recovery flow with two real daemons in a single guest;
+  this fixture passed locally on 6.1.188 and 6.18.53.
 - [ ] Measure load, loss and soak budgets under actual pod limits. Recordings
   and drop counters provide partial evidence; sinks remain best-effort.
 
