@@ -66,6 +66,35 @@ This simple backend serializes the complete snapshot on each mutation, including
 heartbeats. Benchmark your fleet/heartbeat rate; large fleets should use a future
 database/journal backend.
 
+### Measure durable heartbeat cost
+
+Run the store benchmark on the filesystem planned for the state file. Point
+`TMPDIR` to a private directory on that filesystem so the benchmark uses the
+same storage; Go creates a temporary store and does not touch live state.
+
+```sh
+TMPDIR=/path/to/private/benchmark-dir go test -run '^$' \
+  -bench '^BenchmarkDurableHeartbeat$' -benchtime=2s -count=3 ./internal/policyserver
+```
+
+The Linux benchmark cycles through pre-registered agents with one retained
+23 KiB policy revision. It measures serial transactions, including encoding,
+file sync, atomic replacement and directory sync. Example ranges from three
+local runs (Linux AMD64 under WSL2, ext4, Core Ultra 5 135U, Go 1.26.6):
+
+| Registered agents | State file size | Mean time per heartbeat across runs | Sustained heartbeats/s |
+| ---: | ---: | ---: | ---: |
+| 10 | 34 KiB | 8.3–9.5 ms | 105–120 |
+| 100 | 69 KiB | 8.4–9.9 ms | 101–120 |
+| 1,000 | 416 KiB | 14.5–15.5 ms | 64–69 |
+
+At the default 30-second interval, 1,000 agents average about 33 heartbeats/s
+before policy fetches and management writes. Bursts, larger snapshots and
+slower storage can consume the apparent headroom. This microbenchmark omits
+HTTP/TLS, concurrent request queueing and production policy history. Qualify
+the target fleet with its actual retained state, burst patterns and storage;
+measure tail latency and errors during a rollout and recovery drill.
+
 ## Backup and restore
 
 Stop the server and copy `state.json` to protected backup storage. Atomic
