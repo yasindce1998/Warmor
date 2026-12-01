@@ -191,16 +191,18 @@ func TestGenerationDaemonGatePassOracle(t *testing.T) {
 	const shutdown = "    --- PASS: TestDaemonGenerationOutcomes/SIGTERM-cancels-held-generation-worker (0.20s)\n"
 	const mapfault = "    --- PASS: TestDaemonGenerationOutcomes/map-write-failure-keeps-old-generation-no-gap (0.50s)\n"
 	const restart = "    --- PASS: TestDaemonGenerationOutcomes/clean-restart-first-denied-persists (0.50s)\n"
-	good := parent + release + reload + recovery + shutdown + mapfault + restart + "PASS\n"
+	const backup = "    --- PASS: TestDaemonGenerationOutcomes/fleet-backup-restore-and-manual-abort (0.50s)\n"
+	good := parent + release + reload + recovery + shutdown + mapfault + restart + backup + "PASS\n"
 	for name, log := range map[string]string{
 		"pass":                 good,
 		"empty":                "",
 		"missing child":        parent + reload + "PASS\n",
-		"missing shutdown":     parent + reload + recovery + "PASS\n",
-		"missing normal build": parent + reload + recovery + shutdown + mapfault + restart + "PASS\n",
-		"missing map fault":    parent + release + reload + recovery + shutdown + restart + "PASS\n",
-		"missing restart":      parent + release + reload + recovery + shutdown + mapfault + "PASS\n",
-		"missing parent":       reload + recovery + shutdown + mapfault + restart + "PASS\n",
+		"missing shutdown":     strings.Replace(good, shutdown, "", 1),
+		"missing normal build": strings.Replace(good, release, "", 1),
+		"missing map fault":    strings.Replace(good, mapfault, "", 1),
+		"missing restart":      strings.Replace(good, restart, "", 1),
+		"missing backup":       strings.Replace(good, backup, "", 1),
+		"missing parent":       strings.Replace(good, parent, "", 1),
 		"no tests":             "testing: warning: no tests to run\nPASS\n",
 		"skip":                 good + "    --- SKIP: TestDaemonGenerationOutcomes/required (0.00s)\n",
 		"skip map fault":       strings.Replace(good, mapfault, "    --- SKIP: TestDaemonGenerationOutcomes/map-write-failure-keeps-old-generation-no-gap (0.00s)\n", 1),
@@ -208,7 +210,7 @@ func TestGenerationDaemonGatePassOracle(t *testing.T) {
 		"panic":                good + "panic: unexpected fault\n",
 		"duplicate":            good + parent,
 		"duplicate map fault":  good + mapfault,
-		"no final PASS":        parent + reload + recovery,
+		"no final PASS":        strings.TrimSuffix(good, "PASS\n"),
 		"near match":           strings.Replace(good, "Outcomes (", "OutcomesOther (", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
