@@ -257,6 +257,9 @@ func (r *Runtime) instantiatePolicy(ctx context.Context, compiled wazero.Compile
 // must never shadow the YAML that was actually configured. Without a cache
 // directory the module is compiled into a temporary directory each time.
 func (r *Runtime) LoadPolicyFromYAML(ctx context.Context, yamlPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(yamlPath)
 	if err != nil {
 		return fmt.Errorf("read YAML policy: %w", err)
@@ -284,7 +287,10 @@ func (r *Runtime) LoadPolicyFromYAML(ctx context.Context, yamlPath string) error
 	// The exact rustc that produced a compiled policy is part of its identity:
 	// fold the recorded version into the cache key so a toolchain change
 	// invalidates cached artifacts instead of reusing different bytes.
-	rustcVersion, _ := compiler.RustcVersion()
+	rustcVersion, _ := compiler.RustcVersionContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	key, err := yamlCacheKey(data, policy, rustcVersion)
 	if err != nil {
 		return fmt.Errorf("compile YAML policy: %w", err)
@@ -294,19 +300,27 @@ func (r *Runtime) LoadPolicyFromYAML(ctx context.Context, yamlPath string) error
 		if err := r.LoadPolicy(ctx, wasmPath); err == nil {
 			return nil
 		}
-		// A corrupt cache entry is rebuilt rather than trusted.
-		_ = os.Remove(wasmPath)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Keep the old entry until the rebuild publishes its replacement.
 	}
 
-	// Build to a temporary name and rename into place, so a concurrent or
-	// interrupted build never leaves a truncated module at the cache key.
-	tmpPath := fmt.Sprintf("%s.tmp-%d", wasmPath, os.Getpid())
-	if err := buildYAMLPolicy(policy, tmpPath); err != nil {
-		_ = os.Remove(tmpPath)
+	// Each concurrent load owns its staging directory. A failed or canceled
+	// load can clean it up without disturbing another builder's output.
+	staging, err := os.MkdirTemp(outDir, ".build-*")
+	if err != nil {
+		return fmt.Errorf("create YAML policy staging dir: %w", err)
+	}
+	defer os.RemoveAll(staging)
+	tmpPath := filepath.Join(staging, "policy.wasm")
+	if err := buildYAMLPolicy(ctx, policy, tmpPath); err != nil {
 		return fmt.Errorf("compile YAML policy: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.Rename(tmpPath, wasmPath); err != nil {
-		_ = os.Remove(tmpPath)
 		return fmt.Errorf("store compiled YAML policy: %w", err)
 	}
 	return r.LoadPolicy(ctx, wasmPath)
@@ -332,8 +346,8 @@ func yamlCacheKey(yamlBytes []byte, policy *compiler.Policy, rustcVersion string
 
 // buildYAMLPolicy compiles policy to a WASM module at outPath. It is a
 // variable so tests can avoid invoking the Rust toolchain.
-var buildYAMLPolicy = func(policy *compiler.Policy, outPath string) error {
-	result, err := compiler.Build(policy, compiler.BuildOptions{OutputPath: outPath})
+var buildYAMLPolicy = func(ctx context.Context, policy *compiler.Policy, outPath string) error {
+	result, err := compiler.Build(policy, compiler.BuildOptions{Context: ctx, OutputPath: outPath})
 	compiler.Cleanup(result)
 	return err
 }

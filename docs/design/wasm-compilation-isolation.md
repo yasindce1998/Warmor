@@ -25,7 +25,8 @@ when compilation returns. It calls synchronously: a timer race with a goroutine
 would return sooner but leave CPU/memory-consuming work alive in the daemon.
 This limitation also applies to initial startup and policy replacement, not
 only to hot reload. YAML-to-Rust compilation is a separate external-toolchain
-boundary; bounding Cargo does not bound subsequent WASM loading.
+boundary. Caller cancellation reaches the supervised toolchain probes and
+compiler; this does not impose CPU/RSS limits or bound subsequent WASM loading.
 
 ## Present mitigations and compatibility
 

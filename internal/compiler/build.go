@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/yasindce1998/warmor/internal/policybuild"
 )
@@ -91,7 +90,10 @@ func Build(policy *Policy, opts BuildOptions) (*BuildResult, error) {
 	// build-identity claim (metadata) and a cache invalidation input (see the
 	// YAML cache key in internal/wasm). A failure to query rustc is not fatal:
 	// the field is optional/back-compatible and is simply omitted.
-	rustcVersion, _ := RustcVersion()
+	rustcVersion, _ := RustcVersionContext(opts.Context)
+	if err := opts.Context.Err(); err != nil {
+		return nil, err
+	}
 	builtPath, err := compile(crateDir, policy.Name, opts)
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
@@ -132,7 +134,13 @@ func Build(policy *Policy, opts BuildOptions) (*BuildResult, error) {
 // build metadata and in the YAML compile cache key. The call is best-effort so
 // minimal environments without rustc can still produce (unlabelled) artifacts.
 func RustcVersion() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), toolCheckTimeout)
+	return RustcVersionContext(context.Background())
+}
+
+// RustcVersionContext is RustcVersion with caller cancellation. The tool probe
+// still has its own maximum duration.
+func RustcVersionContext(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, toolCheckTimeout)
 	defer cancel()
 	out, err := runTool(ctx, exec.Command("rustc", "--version"))
 	if err != nil {
@@ -144,8 +152,8 @@ func RustcVersion() (string, error) {
 // activeToolchain returns the rustup toolchain selected for the current
 // working directory, or "" when rustup is unavailable or reports none. The
 // result is best-effort: callers fall back to the child's own resolution.
-func activeToolchain() string {
-	ctx, cancel := context.WithTimeout(context.Background(), toolCheckTimeout)
+func activeToolchain(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, toolCheckTimeout)
 	defer cancel()
 	out, err := runTool(ctx, exec.Command("rustup", "show", "active-toolchain"))
 	if err != nil {
@@ -238,7 +246,7 @@ func homeDir() string {
 	return os.TempDir()
 }
 
-func hermeticBuildEnv(crateDir string) []string {
+func hermeticBuildEnv(ctx context.Context, crateDir string) []string {
 	rustupHome := os.Getenv("RUSTUP_HOME")
 	if rustupHome == "" {
 		if home := homeDir(); home != os.TempDir() {
@@ -273,7 +281,7 @@ func hermeticBuildEnv(crateDir string) []string {
 	// lack the wasm32 target.
 	if tc := os.Getenv("RUSTUP_TOOLCHAIN"); tc != "" {
 		env = append(env, "RUSTUP_TOOLCHAIN="+tc)
-	} else if tc := activeToolchain(); tc != "" {
+	} else if tc := activeToolchain(ctx); tc != "" {
 		env = append(env, "RUSTUP_TOOLCHAIN="+tc)
 	}
 	if runtime.GOOS == "windows" {
@@ -325,10 +333,11 @@ func hermeticRustcBuild(crateDir, policyName string, opts BuildOptions) (string,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, "rustc", args...)
-	cmd.WaitDelay = 5 * time.Second
+	// runTool owns cancellation and process cleanup; a CommandContext would
+	// install an independent cancellation path for the same process.
+	cmd := exec.Command("rustc", args...)
 	cmd.Dir = crateDir
-	cmd.Env = hermeticBuildEnv(crateDir)
+	cmd.Env = hermeticBuildEnv(ctx, crateDir)
 
 	output, err := runTool(ctx, cmd)
 	if opts.Verbose {

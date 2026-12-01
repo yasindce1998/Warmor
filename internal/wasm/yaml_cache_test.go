@@ -2,6 +2,7 @@ package wasm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func stubYAMLBuild(t *testing.T) *int {
 	}
 	builds := 0
 	orig := buildYAMLPolicy
-	buildYAMLPolicy = func(_ *compiler.Policy, out string) error {
+	buildYAMLPolicy = func(_ context.Context, _ *compiler.Policy, out string) error {
 		builds++
 		return os.WriteFile(out, fixture, 0o600)
 	}
@@ -162,5 +163,39 @@ func TestLoadPolicyFromYAML_CorruptCacheEntryRebuilt(t *testing.T) {
 	loadYAML(t, cacheDir, yamlPath)
 	if *builds != 2 {
 		t.Fatalf("corrupt cache entry not rebuilt (builds = %d)", *builds)
+	}
+}
+
+func TestLoadPolicyFromYAML_CanceledBuildIsNotPublished(t *testing.T) {
+	cacheDir := t.TempDir()
+	yamlPath := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(yamlPath, []byte(yamlPolicyV1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt, err := NewRuntime(ctx, RuntimeConfig{CacheDir: cacheDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	orig := buildYAMLPolicy
+	t.Cleanup(func() { buildYAMLPolicy = orig })
+	buildYAMLPolicy = func(buildCtx context.Context, _ *compiler.Policy, out string) error {
+		if err := os.WriteFile(out, []byte("candidate artifact"), 0o600); err != nil {
+			return err
+		}
+		cancel()
+		if !errors.Is(buildCtx.Err(), context.Canceled) {
+			t.Fatal("YAML builder did not receive caller cancellation")
+		}
+		return nil // A cancellation racing successful compiler completion.
+	}
+	if err := rt.LoadPolicyFromYAML(ctx, yamlPath); !errors.Is(err, context.Canceled) {
+		t.Fatalf("load returned %v, want context.Canceled", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(cacheDir, "yaml"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("canceled load left cache or staging files: %v, %v", entries, err)
 	}
 }

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -155,7 +156,7 @@ func TestHermeticBuildCompilerReceivesAllowlistedEnv(t *testing.T) {
 
 func TestHermeticBuildEnvStripsRedirections(t *testing.T) {
 	dir := t.TempDir()
-	env := hermeticBuildEnv(dir)
+	env := hermeticBuildEnv(context.Background(), dir)
 	seen := make(map[string]bool, len(env))
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -177,5 +178,90 @@ func TestHermeticBuildEnvStripsRedirections(t *testing.T) {
 		if !seen[key] {
 			t.Fatalf("required env key %q missing from hermetic allowlist", key)
 		}
+	}
+}
+
+func TestBuildCancelsToolchain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("toolchain fixtures are POSIX shell scripts")
+	}
+	for _, phase := range []string{"rustc-version", "rustup", "rustc-compile"} {
+		t.Run(phase, func(t *testing.T) {
+			dir := t.TempDir()
+			ready := filepath.Join(dir, "ready")
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("RUSTUP_TOOLCHAIN", "")
+			t.Setenv("WARMOR_COMPILER_TEST_HELPER", "")
+			t.Setenv("WARMOR_PROBE_READY", ready)
+			t.Setenv("WARMOR_BLOCK_PROBE", phase)
+			for name, body := range map[string]string{
+				"cargo": "exit 2\n",
+				"rustc": `if test "$1" != --version; then
+  : > "${0%/*}/ready"
+  exec /bin/sleep 60
+fi
+if test "$WARMOR_BLOCK_PROBE" = rustc-version; then
+  : > "$WARMOR_PROBE_READY"
+  exec /bin/sleep 60
+fi
+echo 'rustc 1.0.0 (test fixture)'
+`,
+				"rustup": `case "$1" in
+  target) echo wasm32-unknown-unknown ;;
+  show)
+    if test "$WARMOR_BLOCK_PROBE" = rustup; then
+      : > "$WARMOR_PROBE_READY"
+      exec /bin/sleep 60
+    fi
+    echo fixture-toolchain ;;
+  *) exit 2 ;;
+esac
+`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := filepath.Join(dir, "policy.wasm")
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			var buildErr error
+			go func() {
+				defer close(done)
+				result, err := Build(safetyPolicy(), BuildOptions{Context: ctx, OutputPath: out})
+				Cleanup(result)
+				buildErr = err
+			}()
+			defer func() { cancel(); <-done }()
+			deadline := time.After(5 * time.Second)
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				} else if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				select {
+				case <-tick.C:
+				case <-done:
+					t.Fatalf("build stopped before %s started: %v", phase, buildErr)
+				case <-deadline:
+					t.Fatalf("%s did not start", phase)
+				}
+			}
+			cancel()
+			select {
+			case <-done:
+				if !errors.Is(buildErr, context.Canceled) {
+					t.Fatalf("build returned %v after cancellation", buildErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s did not stop on caller cancellation", phase)
+			}
+			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("canceled build published an artifact: %v", err)
+			}
+		})
 	}
 }
