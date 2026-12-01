@@ -95,6 +95,42 @@ HTTP/TLS, concurrent request queueing and production policy history. Qualify
 the target fleet with its actual retained state, burst patterns and storage;
 measure tail latency and errors during a rollout and recovery drill.
 
+### Measure authenticated heartbeat bursts
+
+On Linux, run the opt-in test against a private scratch directory on the
+deployment filesystem. Pass a separate directory containing copies of the WASM
+revisions to retain; the test loads regular `.wasm` files in filename order as
+revisions of a single policy, with the last revision active. Without
+`-fleet-history` it uses one bundled fixture. It creates its own durable store
+and uses JWT-authenticated HTTPS on loopback.
+
+```sh
+TMPDIR=/path/to/private/scratch go test -v -count=1 -timeout=12m \
+  -run '^TestDurableHeartbeatTLSCapacity$' ./internal/policyserver -args \
+  -fleet-agents=1000 -fleet-rounds=20 -fleet-burst=20 \
+  -fleet-burst-interval=600ms -fleet-history=/path/to/copied/revisions
+```
+
+Each round sends one heartbeat per agent. Bursts do not overlap; a late burst
+starts as soon as the previous one completes. The example schedules 1,000
+heartbeats every 30 seconds. Compare request p95/p99 with the time from the
+scheduled burst start to completion: the latter includes delays from previous
+bursts. The test reports throughput and errors and reopens the durable snapshot
+to verify that every agent's final-round acknowledgement survived a clean
+close. Compare the figures with the deployment's latency budget. This exercise
+covers heartbeat traffic only, using a shared client connection pool and the
+production authentication handler. It skips registration traffic, signature
+verification, and per-agent network behavior. Deployment qualification also
+requires policy fetches, management traffic, a soak, and recovery on the target
+topology.
+
+One local WSL2/ext4 run with 1,000 agents, four compiled fixture revisions
+(8,391 bytes total), and a 431 KiB snapshot completed 2,000 heartbeats with
+zero errors at 33.4/s. Request p95/p99 were 472/514 ms; scheduled-to-completion
+p95/p99 were 476/517 ms. Reopening the snapshot and checking all 1,000 final
+acknowledgements took 16 ms. Use this as a baseline for the test, not a fleet
+capacity limit or a production latency budget.
+
 ## Backup and restore
 
 Stop the server and copy `state.json` to protected backup storage. Atomic
