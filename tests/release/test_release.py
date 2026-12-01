@@ -154,7 +154,9 @@ class ArchiveTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_all_owned_external_actions_are_immutable(self):
-        for filename in ("release.yml", "binaries.yml", "release-image.yml", "macos-ci.yml"):
+        for filename in ("release.yml", "binaries.yml", "release-image.yml", "macos-ci.yml",
+                         "lsm-test.yml", "enforcement-outcomes.yml", "ima-kernel.yml",
+                         "daemon-outcome-vm.yml", "supervised-host-outcomes.yml"):
             text = (ROOT / ".github/workflows" / filename).read_text()
             for action in re.findall(r"(?m)^\s+(?:- )?uses: (\S+)", text):
                 if action.startswith("./"):
@@ -166,8 +168,6 @@ class WorkflowTests(unittest.TestCase):
         binaries = (ROOT / ".github/workflows/binaries.yml").read_text()
         self.assertNotIn("push:", binaries)
         self.assertNotIn("contents: write", binaries)
-        self.assertIn("needs: [metadata, tests, binaries, chart, images]", workflow)
-        self.assertIn("needs: [metadata, tests, binaries, chart, images, publish-images]", workflow)
         self.assertNotIn("value=latest", workflow)
         self.assertNotIn("branches:", workflow)
         self.assertIn("--source-digest", workflow)
@@ -194,8 +194,32 @@ class WorkflowTests(unittest.TestCase):
         jobs = dict(re.findall(r"(?ms)^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)", workflow.split("\njobs:\n", 1)[1]))
         publishers = {name for name, body in jobs.items() if re.search(r"(?m)^      \S+: write$", body)}
         self.assertEqual(publishers, {"publish-images", "publish"})
+        linux_gates = {
+            "linux-lsm": "lsm-test.yml",
+            "linux-daemon-outcomes": "enforcement-outcomes.yml",
+            "linux-host-outcomes": "supervised-host-outcomes.yml",
+        }
+        tag_only = "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n"
+        for name, filename in linux_gates.items():
+            self.assertIn(tag_only, jobs[name])
+            self.assertIn("    needs: metadata\n", jobs[name])
+            self.assertIn(f"    uses: ./.github/workflows/{filename}\n", jobs[name])
+            self.assertNotIn("secrets: inherit", jobs[name])
+        for filename in (*linux_gates.values(), "ima-kernel.yml", "daemon-outcome-vm.yml"):
+            text = (ROOT / ".github/workflows" / filename).read_text()
+            self.assertIn("\n  workflow_call:", text)
+            self.assertIn("\npermissions:\n  contents: read\n\n", text)
+            self.assertNotRegex(text, r"(?m)^\s+\S+: write$")
+            for checkout in re.findall(r"(?m)(^      - uses: actions/checkout@[^\n]+\n(?:        .+\n)*)", text):
+                self.assertIn("ref: ${{ github.sha }}", checkout)
+                self.assertIn("persist-credentials: false", checkout)
         for name in publishers:
-            self.assertIn("    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n", jobs[name])
+            self.assertIn(tag_only, jobs[name])
+            needs = set(re.search(r"(?m)^    needs: \[(.*)\]$", jobs[name])[1].split(", "))
+            required = {"metadata", "tests", "binaries", "chart", "images", *linux_gates}
+            if name == "publish":
+                required.add("publish-images")
+            self.assertEqual(needs, required)
 
     def test_security_scans_fail_closed(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -253,8 +277,9 @@ class WorkflowTests(unittest.TestCase):
         dockerfile = (ROOT / "deploy/Dockerfile").read_text()
         rust_base = dockerfile.split(" AS rust-base\n", 1)[1].split("\nFROM ", 1)[0]
         self.assertIn("--no-install-recommends --only-upgrade --no-remove", rust_base)
-        for package, version in (("linux-libc-dev", "6.12.117-1"),
-                                 ("zlib1g", "1:1.3.dfsg+really1.3.1-1+deb13u1")):
+        for package, version in (("linux-libc-dev", "6.12.118-1"),
+                                 ("zlib1g", "1:1.3.dfsg+really1.3.1-1+deb13u1"),
+                                 ("libzstd1", "1.5.7+dfsg-1+deb13u1")):
             self.assertIn(f"{package}={version}", rust_base)
             self.assertIn(f"dpkg-query -W -f='${{Version}}' {package})\" = '{version}'", rust_base)
         self.assertIn("RUN rustup target add wasm32-unknown-unknown", rust_base)

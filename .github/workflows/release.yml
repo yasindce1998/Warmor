@@ -73,7 +73,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/release -v
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= \
-            .github/workflows/release.yml .github/workflows/binaries.yml .github/workflows/release-image.yml .github/workflows/macos-ci.yml
+            .github/workflows/{release,binaries,release-image,macos-ci,lsm-test,enforcement-outcomes,ima-kernel,daemon-outcome-vm,supervised-host-outcomes}.yml
           go mod download
           go mod verify
       - name: Build Rust policies
@@ -233,10 +233,27 @@ jobs:
           PRODUCERS: ${{ toJSON(needs) }}
         run: python3 scripts/release-receipts.py
 
+  # PR branch CI runs these checks separately. Tag builds rerun them against
+  # the exact release commit, including when no branch-path filter would match.
+  linux-lsm:
+    needs: metadata
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/lsm-test.yml
+
+  linux-daemon-outcomes:
+    needs: metadata
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/enforcement-outcomes.yml
+
+  linux-host-outcomes:
+    needs: metadata
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/supervised-host-outcomes.yml
+
   # No registry/release writes until every exact-commit gate passes.
   # PRs and scheduled validation stop here; only a tag push can publish.
   publish-images:
-    needs: [metadata, tests, binaries, chart, images]
+    needs: [metadata, tests, binaries, chart, images, linux-lsm, linux-daemon-outcomes, linux-host-outcomes]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -298,7 +315,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [metadata, tests, binaries, chart, images, publish-images]
+    needs: [metadata, tests, binaries, chart, images, linux-lsm, linux-daemon-outcomes, linux-host-outcomes, publish-images]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -1,0 +1,100 @@
+name: Whole-daemon prevention and termination VM
+
+on:
+  workflow_call:
+    inputs:
+      kernel:
+        type: string
+      kernel-artifact:
+        type: string
+      kernel-version:
+        type: string
+      evidence-name:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.11'
+      - name: Download the kernel produced in this workflow run
+        if: inputs.kernel-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.kernel-artifact }}
+          path: kernel-out
+      - name: Select the requested kernel without a fallback
+        env:
+          OCI_KERNEL: ${{ inputs.kernel }}
+          KERNEL_ARTIFACT: ${{ inputs.kernel-artifact }}
+          KERNEL_VERSION: ${{ inputs.kernel-version }}
+        run: |
+          if [[ -n "$KERNEL_ARTIFACT" ]]; then
+            test -z "$OCI_KERNEL"
+            test -n "$KERNEL_VERSION"
+            test -s kernel-out/vmlinuz
+            echo "KERNEL=$GITHUB_WORKSPACE/kernel-out/vmlinuz" >> "$GITHUB_ENV"
+            echo "WARMOR_OUTCOME_EXPECT_KERNEL=$KERNEL_VERSION" >> "$GITHUB_ENV"
+          else
+            test -z "$KERNEL_VERSION"
+            test -n "$OCI_KERNEL"
+            echo "KERNEL=$OCI_KERNEL" >> "$GITHUB_ENV"
+          fi
+      - name: Configure VM cache outside the shared checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/warmor-outcome-cache"
+          echo "XDG_CACHE_HOME=$RUNNER_TEMP/warmor-outcome-cache" >> "$GITHUB_ENV"
+      - name: Install VM and BPF build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 clang llvm libbpf-dev gcc-multilib iproute2
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo VIMTO_DISABLE_KVM=1 >> "$GITHUB_ENV"
+          fi
+          CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: '1.100.0'
+          targets: wasm32-unknown-unknown
+      - name: Validate harness oracles and syntax without enforcement
+        run: |
+          for script in tests/e2e_enforcement_test.sh tests/integration/run-{outcomes,vm}.sh; do
+            bash -n "$script"
+          done
+          go test -race -count=1 ./tests/integration
+      - name: Regenerate embedded BPF from this revision
+        env:
+          BPF2GO_CFLAGS: -D__TARGET_ARCH_x86 -mcpu=v1
+        run: go generate ./internal/ebpf
+      - name: Run whole-daemon outcomes in disposable VM only
+        run: bash tests/integration/run-outcomes.sh
+      - name: Retain outcome evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.evidence-name }}
+          path: |
+            tests/integration/artifacts/run.*/build-info.txt
+            tests/integration/artifacts/run.*/SHA256SUMS
+            tests/integration/artifacts/run.*/*.log
+            tests/integration/artifacts/run.*/*.txt
+            tests/integration/artifacts/run.*/*.yaml
+            tests/integration/artifacts/run.*/*.wasm
+            tests/integration/artifacts/run.*/*.ndjson
+            tests/integration/artifacts/run.*/*.metrics
+            tests/integration/artifacts/run.*/marker-*
+          if-no-files-found: warn
+          retention-days: 14
