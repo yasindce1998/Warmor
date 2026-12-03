@@ -143,8 +143,10 @@ networkPolicy:
   extraEgress: []
 
 podDisruptionBudget:
-  enabled: true
-  maxUnavailable: 1
+  # Optional absolute floor for Eviction API requests. DaemonSets do not
+  # support a scale-based PDB; updateStrategy independently controls rollouts.
+  enabled: false
+  minAvailable: 1
 
 serviceMonitor:
   enabled: false
