@@ -271,10 +271,17 @@ Warmor ran in audit mode throughout.
   Stored receipts expired while the controller was stopped. Restart recovered
   the publication epoch. Removing one daemon withdrew `Applied`; its
   replacement restored quorum with fresh measurements.
+- A separate drill blocked TCP access to the disposable cluster's only API
+  server past the saved receipt deadline, with a timed rollback for the lab
+  firewall rule. The controller `/health` returned 200 and `/ready` returned
+  503; both daemon `/ready` endpoints remained 200. After access returned,
+  the controller required fresh measurements from both nodes. The ConfigMap
+  UID, resourceVersion and publication epoch and all three container IDs were
+  unchanged. This tested API unreachability while workloads kept running.
 
-This is local evidence for one Kubernetes stack. API-server outage,
-other runtimes and CNIs, and independently observed workload enforcement
-remain unqualified.
+This is local evidence for one Kubernetes stack. Control-plane process and
+datastore recovery, other runtimes and CNIs, and independently observed
+workload enforcement remain unqualified.
 
 ### Unit and integration coverage
 
