@@ -38,6 +38,8 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   covered chart/CRD upgrade, invalid edit recovery, controller downtime, and
   loss and replacement of a required daemon. A separate API connectivity
   outage expired receipt evidence and required fresh reports after recovery.
+  In-place ConfigMap restore recovered the exact accepted source and artifact
+  with a new epoch; correcting the desired spec required fresh receipts.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
@@ -63,8 +65,10 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   It checks fresh revision acknowledgements, exec outcomes, and persistence of
   the reverted policy across a canary restart with the server offline.
 - [ ] Run a multi-node recovery drill covering the policy server, Kubernetes
-  controller and agents after backup restore. The VM drill covers legacy
-  assignments with opt-in atomic generation activation.
+  controller and agents after backup restore. The Kubernetes drill covers
+  in-place ConfigMap restore in receipt mode. The single-VM fleet drill covers
+  legacy assignments with opt-in atomic generation activation. Signed fleet
+  and Kubernetes datastore recovery remain open.
 - [ ] Qualify the single-writer store for the expected fleet size. The
   [durable heartbeat microbenchmark](POLICY_SERVER_STATE.md#measure-durable-heartbeat-cost)
   measures serial transactions. [PR #81](https://github.com/yasindce1998/Warmor/pull/81)

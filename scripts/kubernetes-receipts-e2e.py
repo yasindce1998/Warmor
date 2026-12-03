@@ -21,6 +21,9 @@ CHART = ROOT / 'deploy/helm/warmor'
 RELEASE = 'warmor-receipt-e2e'
 AUDIENCE = 'warmor-receipt-e2e.test'
 POLICY = 'receipt-e2e'
+SNAPSHOT_KEY = 'accepted-sources.json'
+SNAPSHOT_SHA = 'warmor.io/accepted-sources-sha256'
+MANIFEST_KEY = 'activation-manifest.json'
 
 
 def run(args, *, data=None, timeout=75):
@@ -92,7 +95,7 @@ def exercise(args):
         binaries = cm['binaryData']
         wasm = base64.b64decode(binaries['policy.wasm'], validate=True)
         # The manifest key is committed in data alongside binaryData.policy.wasm.
-        raw_manifest = cm.get('data', {}).get('activation-manifest.json')
+        raw_manifest = cm.get('data', {}).get(MANIFEST_KEY)
         manifest = json.loads(raw_manifest) if raw_manifest else None
         digest = hashlib.sha256(wasm).hexdigest()
         if digest != cm['metadata']['annotations']['warmor.io/artifact-sha256']:
@@ -319,6 +322,69 @@ def exercise(args):
         wait('daemon replacement on the second node reaches Ready', replaced)
         wait('fresh receipt quorum recovers after replacing the daemon pod',
              lambda: receipt(replacement_started) == restored)
+
+        def effective_configmap():
+            return get('configmap', f'{RELEASE}-effective-policy')
+
+        # This is a ConfigMap recovery drill in the same cluster with the same
+        # policy UID. It is not a Kubernetes datastore or fleet restore.
+        saved = effective_configmap()
+        cm_name = saved['metadata']['name']
+        accepted_snapshot = saved['data'][SNAPSHOT_KEY]
+        if hashlib.sha256(accepted_snapshot.encode()).hexdigest() != saved['metadata']['annotations'][SNAPSHOT_SHA]:
+            raise RuntimeError('backup source snapshot checksum mismatch')
+        with tempfile.TemporaryDirectory(prefix='warmor-receipt-backup-') as tmp:
+            backup = pathlib.Path(tmp) / 'effective-policy.json'
+            backup.write_text(json.dumps(saved))
+            patch('warmorpolicy', POLICY, {'spec': {'rules': invalid_rules}})
+            wait('invalid desired generation retains the source to be restored', invalid_edit)
+            patch('configmap', cm_name, {'data': {SNAPSHOT_KEY: '{}'}})
+
+            def snapshot_unavailable():
+                current = policy()
+                status = current.get('status', {})
+                return (status.get('observedGeneration') == current['metadata']['generation']
+                        and conditions(status).get('Applied') == 'Unknown'
+                        and any(c['type'] == 'Published' and c['status'] == 'False'
+                                and c['reason'] == 'SnapshotUnavailable' for c in status.get('conditions', [])))
+
+            wait('corrupt snapshot blocks publishing without rewriting the artifact', snapshot_unavailable)
+            corrupt = effective_configmap()
+            if (corrupt['binaryData'] != saved['binaryData'] or corrupt['data'][SNAPSHOT_KEY] != '{}'
+                    or corrupt['data'][MANIFEST_KEY] != saved['data'][MANIFEST_KEY]):
+                raise RuntimeError('snapshot failure rewrote the publication')
+
+            k('scale', 'deployment', deployment, '--replicas=0')
+            wait('single controller writer is stopped for restore',
+                 lambda: not get('pods', '-l', controller_selector)['items'])
+            recovered = json.loads(backup.read_text())
+            recovered['data'].pop(MANIFEST_KEY)  # Do not reintroduce the old receipt epoch.
+            recovered['metadata']['resourceVersion'] = effective_configmap()['metadata']['resourceVersion']
+            recovered['metadata'].pop('managedFields', None)
+            k('replace', '-f', '-', data=json.dumps(recovered))
+            k('scale', 'deployment', deployment, '--replicas=1')
+
+            def retained_backup():
+                cm = effective_configmap()
+                raw = cm['data'].get(MANIFEST_KEY)
+                if not raw or not invalid_edit():
+                    return None
+                manifest = json.loads(raw)
+                previous = json.loads(saved['data'][MANIFEST_KEY])
+                if (cm['binaryData'] == saved['binaryData'] and cm['data'][SNAPSHOT_KEY] == accepted_snapshot
+                        and manifest['digest'] == restored[0] and manifest['sources'] == previous['sources']
+                        and manifest['publicationEpoch'] != restored[1]):
+                    return manifest['publicationEpoch']
+
+            restored_epoch = wait('restart restores exact accepted source and artifact with a new epoch', retained_backup)
+            correction_started = datetime.datetime.now(datetime.timezone.utc)
+            patch('warmorpolicy', POLICY, {'spec': {'rules': rules}})
+
+            def corrected_after_restore():
+                result = receipt(correction_started)
+                return result and result[0] == restored[0] and result[1] not in (restored[1], restored_epoch)
+
+            wait('corrected desired generation gets fresh two-node receipts after restore', corrected_after_restore)
     except (RuntimeError, ValueError, subprocess.SubprocessError):
         for command in (
             ('get', 'deployments,daemonsets,pods', '-o', 'wide'),
@@ -338,9 +404,12 @@ def exercise(args):
             try:
                 run([*helm, 'uninstall', RELEASE, '--ignore-not-found', '--timeout', '60s'], timeout=75)
             finally:
-                k('delete', 'namespace', args.namespace, '--wait=false')
-                # The test refuses an existing CRD before making changes.
-                k('delete', 'crd', 'warmorpolicies.warmor.io', '--ignore-not-found', '--wait=false')
+                try:
+                    k('delete', 'namespace', args.namespace, '--wait=true', '--timeout=60s')
+                finally:
+                    # The test refuses an existing CRD before making changes.
+                    k('delete', 'crd', 'warmorpolicies.warmor.io', '--ignore-not-found',
+                      '--wait=true', '--timeout=60s')
 
 
 def provision_tls(kube, namespace):

@@ -241,6 +241,10 @@ two fresh acknowledgements, `Pending` for an explicit empty selector, and
 last-known-good publication through an invalid edit. It also checks expiry
 while the controller is stopped, receipt recovery after a controller restart,
 and quorum loss and recovery when a required daemon is removed and replaced.
+It then corrupts the accepted-source snapshot and exercises the
+[in-place ConfigMap restore](warmorpolicy-controller.md#restore-the-effective-configmap-in-place),
+keeping an invalid desired edit in place until the exact last-known-good
+publication returns under a fresh epoch.
 It removes its Helm release, namespace and CRD by default;
 pass `--retain` to inspect a failure before disposing of the cluster. The test
 does not exercise kernel prevention, workload isolation or fleet backup restore.
@@ -278,6 +282,12 @@ Warmor ran in audit mode throughout.
   the controller required fresh measurements from both nodes. The ConfigMap
   UID, resourceVersion and publication epoch and all three container IDs were
   unchanged. This tested API unreachability while workloads kept running.
+- The clean-install restore run verified `SnapshotUnavailable` with the WASM
+  bytes unchanged, then restored the exact accepted source and artifact under
+  a new epoch while the desired generation was still invalid. Correcting the
+  spec required new measurements from both nodes. Cleanup of the namespace,
+  CRD and receipt RBAC was verified. The retained run log's SHA-256 is
+  `abd1f86b48986a5390d076cb25c55010d3f22362c72981e0937dab5379c5a01c`.
 
 This is local evidence for one Kubernetes stack. Control-plane process and
 datastore recovery, other runtimes and CNIs, and independently observed
