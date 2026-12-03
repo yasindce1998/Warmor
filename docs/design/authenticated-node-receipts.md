@@ -289,9 +289,37 @@ Warmor ran in audit mode throughout.
   CRD and receipt RBAC was verified. The retained run log's SHA-256 is
   `abd1f86b48986a5390d076cb25c55010d3f22362c72981e0937dab5379c5a01c`.
 
-This is local evidence for one Kubernetes stack. Control-plane process and
-datastore recovery, other runtimes and CNIs, and independently observed
-workload enforcement remain unqualified.
+### Local K3s SQLite recovery (2026-12-03)
+
+A separate drill used the same two-node stack, audit posture and image IDs,
+with a single K3s server using embedded SQLite. This exercised two actual
+server stops and starts as well as datastore rollback:
+
+1. After both nodes reported fresh receipts for the accepted policy, stop the
+   K3s server cleanly. Follow the [K3s SQLite backup procedure](https://docs.k3s.io/datastore/backup-restore):
+   save the complete server `db` directory and matching server token in
+   restricted storage. Verify SQLite integrity and restart with the same
+   configuration. Require `/readyz` and fresh two-node receipt quorum.
+2. Create and read back a marker ConfigMap after backup. Stop the server
+   again, retain the current database separately, and restore the saved `db`
+   directory under the original server token. Keep the server down for 35
+   seconds, longer than this fixture's 30-second maximum receipt age.
+3. Restart, wait for `/readyz`, and verify that the marker is gone. The policy
+   UID and generation, publication ConfigMap UID, accepted snapshot, WASM, and
+   manifest including the publication epoch all matched the backup. Unlike an
+   in-place ConfigMap replacement, this recovered the saved publication as-is.
+   Require two fresh measurements for that publication, with `lastApplied`
+   later than the restore start and an unexpired `receiptExpiresAt`.
+
+The test release, namespace, CRD and receipt RBAC were removed afterward.
+The retained restore log's SHA-256 is
+`b997bff176af122cc53af8a7011671d12f443fb049a71ef26f3bd9c390751798`.
+This was a clean, same-host restore in a disposable cluster. It did not
+exercise abrupt server loss, another datastore such as etcd, migration to a
+new server, or revision/watch continuity for other Kubernetes clients. The
+backup contains cluster credentials and policy data; do not publish it with
+the test evidence. Workload enforcement and separate fleet-server recovery
+require their own evidence.
 
 ### Unit and integration coverage
 

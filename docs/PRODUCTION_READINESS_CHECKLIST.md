@@ -40,14 +40,16 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   outage expired receipt evidence and required fresh reports after recovery.
   In-place ConfigMap restore recovered the exact accepted source and artifact
   with a new epoch; correcting the desired spec required fresh receipts.
+- [x] Verify [K3s control-plane stop/start and SQLite datastore restore](design/authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
+  on the same two-node stack. Recovery required fresh reports for the restored
+  publication, and a write made after the backup did not survive.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
   including creation/deletion, identity churn, restarts, API outage and chart/CRD
   upgrades. Cover supported runtimes, CNIs, cgroup drivers and architectures.
-- [ ] Verify receipt behavior through control-plane process and datastore
-  recovery and across supported Kubernetes stacks. Address the controller's
-  unsigned mutable publication and single-writer operation.
+- [ ] Qualify recovery across supported Kubernetes stacks. Address the
+  controller's unsigned mutable publication and single-writer operation.
 
 ## Gate 3: production fleet — partial
 
@@ -64,11 +66,11 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   passed on [Linux 6.1.188 and 6.18.53 after merging #75](https://github.com/yasindce1998/Warmor/actions/runs/46674538718).
   It checks fresh revision acknowledgements, exec outcomes, and persistence of
   the reverted policy across a canary restart with the server offline.
-- [ ] Run a multi-node recovery drill covering the policy server, Kubernetes
-  controller and agents after backup restore. The Kubernetes drill covers
-  in-place ConfigMap restore in receipt mode. The single-VM fleet drill covers
-  legacy assignments with opt-in atomic generation activation. Signed fleet
-  and Kubernetes datastore recovery remain open.
+- [ ] Verify policy server and agent recovery across multiple nodes in fleet
+  assignment mode. The Kubernetes receipt drills are separate; receipt mode
+  and fleet assignment mode cannot be combined. The single-VM fleet drill
+  covers legacy assignments with opt-in atomic generation activation. Signed
+  fleet recovery remains open.
 - [ ] Qualify the single-writer store for the expected fleet size. The
   [durable heartbeat microbenchmark](POLICY_SERVER_STATE.md#measure-durable-heartbeat-cost)
   measures serial transactions. [PR #81](https://github.com/yasindce1998/Warmor/pull/81)
