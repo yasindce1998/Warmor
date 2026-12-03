@@ -171,17 +171,18 @@ func TestLSMHooksGateWorkflow(t *testing.T) {
 	if !ok || (job.Continue != nil && job.Continue != false) || job.Timeout == 0 {
 		t.Fatal("missing required bounded strict VM job (must not allow failure)")
 	}
-	ran, checkedOracles, retained, checkedRunner := false, false, false, false
+	ran, checkedOracles, retained, checkedInputs := false, false, false, false
 	for _, step := range job.Steps {
+		checkedInputs = checkedInputs || (step.Run == checkReleaseBPFInputs && step.If == "")
 		if strings.Contains(step.Run, "bash -n tests/integration/run-lsm-hooks.sh") &&
 			strings.Contains(step.Run, "-run '^TestLSMHooksGate'") {
 			checkedOracles = true
 		}
 		if strings.Contains(step.Run, "bash tests/integration/run-lsm-hooks.sh") {
-			if step.If != "" || strings.Contains(step.Run, "--build-only") ||
+			if !checkedInputs || step.If != "" || strings.Contains(step.Run, "--build-only") ||
 				!strings.Contains(step.Env["KERNEL"], "/kernel-out/vmlinuz") ||
 				!strings.Contains(step.Env["EXPECT_KERNEL_MINOR"], "matrix.minor") {
-				t.Fatal("LSM hook VM phase must be unconditional with an explicit built kernel")
+				t.Fatal("LSM hook VM phase must be unconditional with verified release inputs and an explicit built kernel")
 			}
 			ran = true
 		}
@@ -189,10 +190,9 @@ func TestLSMHooksGateWorkflow(t *testing.T) {
 			strings.Contains(step.With.Path, "lsm-hooks.*/**") {
 			retained = true
 		}
-		checkedRunner = checkedRunner || strings.Contains(step.Run, "go generate ./internal/ebpf")
 	}
-	if !ran || !checkedOracles || !retained || !checkedRunner {
-		t.Fatal("must regenerate BPF, check strict oracles offline, run the hook VM phase and retain evidence")
+	if !ran || !checkedOracles || !retained {
+		t.Fatal("must check strict oracles offline, run the hook VM phase and retain evidence")
 	}
 	for _, event := range []string{"push", "pull_request"} {
 		for _, path := range []string{"tests/integration/run-lsm-hooks.sh", "tests/integration/lsm_hooks_gate_test.go"} {

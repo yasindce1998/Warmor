@@ -3,7 +3,7 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
+Merged status below is pinned to `main` at `5b0a203` (checked 2026-12-01).
 
 ## Gate 1: standalone Linux enforcement — partial
 
@@ -22,6 +22,8 @@ Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
   signed fleet assignments and acknowledged telemetry before expanding support.
 - [ ] Qualify compilation resource isolation for deployment. Hermetic builds
   and supervision do not establish hard CPU/RSS limits on the default path.
+  [PR #78](https://github.com/yasindce1998/Warmor/pull/78) propagates caller
+  cancellation through toolchain probes and YAML compilation.
 - [ ] Qualify coverage beyond literal path identities and existing socket hooks.
   Inode/content/mount-namespace identity and `sendto`/`recvfrom` are not covered.
 
@@ -48,11 +50,19 @@ Merged status below is pinned to `main` at `99eb25a` (checked 2026-12-01).
 - [ ] Verify automatic rollback end to end using attributable, acknowledged
   outcomes. No automatic rollback actuator is enabled.
 - [x] Document [manual rollback and acknowledgement checks](POLICY_SERVER_STATE.md#recover-a-failed-fleet-rollout).
+- [x] Verify authenticated snapshot restore and manual abort with two daemons in
+  separate cgroups in one Linux VM. The
+  [generation VM suite](../tests/integration/README.md#fleet-backup-restore-and-manual-abort)
+  passed on [Linux 6.1.188 and 6.18.53 after merging #75](https://github.com/yasindce1998/Warmor/actions/runs/46674538718).
+  It checks fresh revision acknowledgements, exec outcomes, and persistence of
+  the reverted policy across a canary restart with the server offline.
 - [ ] Run a multi-node recovery drill covering the policy server, Kubernetes
-  controller and agents after backup restore; qualify the single-writer store
-  for expected fleet size. The [generation VM suite](../tests/integration/README.md#fleet-backup-restore-and-manual-abort)
-  exercises the legacy recovery flow with two real daemons in a single guest;
-  this fixture passed locally on 6.1.188 and 6.18.53.
+  controller and agents after backup restore. The VM drill covers legacy
+  assignments with opt-in atomic generation activation.
+- [ ] Qualify the single-writer store for the expected fleet size. The
+  [durable heartbeat microbenchmark](POLICY_SERVER_STATE.md#measure-durable-heartbeat-cost)
+  measures serial transactions. Measure tail latency and errors under realistic
+  HTTPS traffic, retained policy history and the target filesystem.
 - [ ] Measure load, loss and soak budgets under actual pod limits. Recordings
   and drop counters provide partial evidence; sinks remain best-effort.
 
