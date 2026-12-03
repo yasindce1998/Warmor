@@ -77,6 +77,7 @@ no `cargo`.
 | `priorityClass.*` | enabled, value 1000000000 | PriorityClass for the daemon pods (1000000000 is the K8s maximum for user-defined classes) |
 | `updateStrategy` | `RollingUpdate`, `maxUnavailable: 10%` | DaemonSet update strategy |
 | `networkPolicy.enabled` / `.extraEgress` | `true` / `[]` | Restrict daemon egress |
+| `controller.nodeReceipts.hostNetworkSourceCIDRs` | `[]` | Optional observed host-network source addresses (`/32` or `/128`) for controller TCP 9443 ingress when receipts and NetworkPolicy are enabled |
 | `podDisruptionBudget.*` | enabled, `maxUnavailable: 1` | PDB for the daemon |
 | `serviceMonitor.*` | disabled | Prometheus Operator ServiceMonitor |
 | `grafana.dashboardEnabled` | `false` | ConfigMap with the Grafana dashboard |
@@ -91,6 +92,8 @@ node-wide effective policy. Its HTTP probes and pod-annotated metrics use port
 recent successful **local reconciliation**, including last-good retention after
 invalid edits; it does not attest node application. CR publication is
 `phase=Published` with `Published=True`, while `Applied` stays `Unknown`.
+See [authenticated node receipts](../../../docs/design/authenticated-node-receipts.md)
+for the opt-in receipt configuration and CNI-specific ingress behavior.
 
 Apply `crds/warmorpolicy-crd.yaml` explicitly before controller upgrades: Helm
 does not upgrade schemas under `crds/`. The additive status schema retains old
