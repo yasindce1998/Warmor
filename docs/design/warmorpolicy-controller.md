@@ -227,6 +227,33 @@ publication remains until that source is repaired or explicitly deleted: its old
 spec cannot be reconstructed. Deleting the ConfigMap itself loses durable accepted
 history; back it up.
 
+#### Restore the effective ConfigMap in place
+
+Keep a restricted backup of the complete managed ConfigMap, including the
+artifact, accepted sources, annotations and labels from the same read. Treat
+it as policy material. Record the controller watch scope and the policy UIDs
+with the backup; restoring an accepted snapshot does not transfer acceptance to
+deleted and recreated policies.
+
+1. Stop other changes to the policy resources. Scale the sole controller
+   Deployment to zero and wait for its pod to terminate. Keep the current
+   ConfigMap for diagnosis; do not delete it to clear a reconcile error.
+2. Verify the backup's provenance, scope, policy UIDs and both checksums. With
+   the same ConfigMap still present, replace its policy data and corresponding
+   metadata together using its current `resourceVersion`. In receipt mode,
+   omit `data.activation-manifest.json` from the replacement so a restarted
+   controller creates a fresh epoch instead of reusing the saved one. If the
+   replace conflicts, investigate the other writer before proceeding.
+3. Restart the controller at one replica. Check `Published`, the actual WASM
+   digest and the accepted and observed generations. An invalid desired edit
+   should still report `Error` while its last accepted contribution is retained.
+   In receipt mode, report the desired generation as applied only after fresh,
+   unexpired receipts from the full required roster. Correct invalid desired
+   specs separately and check acknowledgement of the new generation.
+
+This procedure restores a publication within the same cluster and watch scope.
+It does not restore Kubernetes storage or a separate fleet policy server.
+
 Artifact drift is detected by hashing actual bytes, even with unchanged source
 annotations. Compiler/profile, generated Rust and Cargo manifest changes alter
 desired identity and cause rebuilding. Snapshot/artifact checksums detect accidental

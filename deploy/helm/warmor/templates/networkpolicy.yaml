@@ -68,6 +68,10 @@ spec:
             matchLabels:
               {{- include "warmor.selectorLabels" . | nindent 14 }}
               component: daemon
+        {{- range .Values.controller.nodeReceipts.hostNetworkSourceCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
       ports:
         - port: 9443
           protocol: TCP

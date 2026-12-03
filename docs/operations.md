@@ -200,5 +200,5 @@ compiles them and every agent hot-reloads (see
 helm upgrade warmor oci://ghcr.io/yasindce1998/warmor/charts/warmor \
   --set controller.enabled=true
 kubectl apply -f my-policy.yaml   # kind: WarmorPolicy
-kubectl get wp                    # watch the phase go Active
+kubectl get wp                    # watch for Published (the default mode)
 ```
