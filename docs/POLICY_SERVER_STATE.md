@@ -117,11 +117,16 @@ heartbeats every 30 seconds. Compare request p95/p99 with the time from the
 scheduled burst start to completion: the latter includes delays from previous
 bursts. The test reports throughput and errors and reopens the durable snapshot
 to verify that every agent's final-round acknowledgement survived a clean
-close. Compare the figures with the deployment's latency budget. This exercise
-covers heartbeat traffic only, using a shared client connection pool and the
-production authentication handler. It skips registration traffic, signature
-verification, and per-agent network behavior. Deployment qualification also
-requires policy fetches, management traffic, a soak, and recovery on the target
+close. Compare the figures with the deployment's latency budget. The test uses a
+shared client connection pool and the production authentication handler. By
+default it sends only heartbeats. Use `-fleet-mixed-every=N` to add one policy
+lookup, one WASM download, and one administrative agent-list request alongside
+every Nth heartbeat burst.
+The test checks the assignment identity, downloaded bytes, and agent-list
+response and reports separate latency and error totals for each request type.
+These are read requests against a fixed assignment. Deployment qualification
+also requires per-agent network behavior, registration, signature verification,
+management writes, rollout transitions, a soak, and recovery on the target
 topology.
 
 One local WSL2/ext4 run with 1,000 agents, four compiled fixture revisions
@@ -130,6 +135,14 @@ zero errors at 33.4/s. Request p95/p99 were 472/514 ms; scheduled-to-completion
 p95/p99 were 476/517 ms. Reopening the snapshot and checking all 1,000 final
 acknowledgements took 16 ms. Use this as a baseline for the test, not a fleet
 capacity limit or a production latency budget.
+
+A second local run with the same pacing and fixtures added all three reads to
+each burst (`-fleet-mixed-every=1`). All 2,000 heartbeats and 300 reads succeeded.
+Heartbeat request p95/p99 were 442/504 ms; scheduled-to-completion p99 was
+512 ms. Request p99 was 89 ms for policy lookups, 109 ms for WASM downloads,
+and 94 ms for admin agent lists (100 samples each). All 1,000 final heartbeats
+were present after reopening the snapshot. This single run does not establish
+the overhead of mixed traffic or a deployment capacity limit.
 
 ## Backup and restore
 
