@@ -71,6 +71,9 @@ controller:
     tlsSecretName: "" # tls.crt + tls.key for <release>-controller-receipts DNS
     caConfigMapName: "" # ca.crt, mounted only in daemon
     requiredNodes: [] # complete desired roster, not currently online nodes
+    # Optional source addresses as seen by the controller's NetworkPolicy.
+    # Use /32 (IPv4) or /128 (IPv6) for host-network traffic on CNIs that need it.
+    hostNetworkSourceCIDRs: []
     maxAge: 1m
   image:
     # The controller image is separate from the agent image because it

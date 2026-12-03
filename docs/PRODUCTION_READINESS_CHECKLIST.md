@@ -33,13 +33,18 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   controller last-known-good publication and kind smoke coverage.
 - [x] Opt-in authenticated receipts for exact loaded publications. They are node
   self-reports; default CR status describes publication.
+- [x] Verify opt-in audit receipts on two real Kubernetes nodes for one stack.
+  The [local K3s acceptance run](design/authenticated-node-receipts.md#local-k3s-evidence-2026-12-03)
+  covered chart/CRD upgrade, invalid edit recovery, controller downtime, and
+  loss and replacement of a required daemon.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
   including creation/deletion, identity churn, restarts, API outage and chart/CRD
   upgrades. Cover supported runtimes, CNIs, cgroup drivers and architectures.
-- [ ] Validate receipt acceptance on real nodes and address the controller's
-  unsigned mutable publication and single-writer operation.
+- [ ] Verify receipt behavior through an API-server outage and across supported
+  Kubernetes stacks. Address the controller's unsigned mutable publication
+  and single-writer operation.
 
 ## Gate 3: production fleet — partial
 

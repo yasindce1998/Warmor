@@ -95,3 +95,71 @@ func TestNodeReceiptsLeastPrivilegeAndBoundTokenWiring(t *testing.T) {
 		t.Fatalf("incomplete opt-in wiring review=%t daemon=%t controller=%t service=%t", reviewGrant, daemon, controller, service)
 	}
 }
+
+func TestNodeReceiptsHostNetworkIngress(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm unavailable")
+	}
+	const source = "10.42.0.0/32"
+	trust := []string{"controller.enabled=true", "controller.nodeReceipts.audience=warmor-receipts",
+		"controller.nodeReceipts.tlsSecretName=receipt-tls", "controller.nodeReceipts.caConfigMapName=receipt-ca",
+		"controller.nodeReceipts.requiredNodes[0]=node-a"}
+	for _, tc := range []struct {
+		name     string
+		receipts bool
+		sources  string
+		want     []string
+	}{
+		{"default", true, "", nil},
+		{"configured", true, "{" + source + ",fd00::42/128}", []string{source, "fd00::42/128"}},
+		{"disabled", false, "{" + source + "}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{}, trust...)
+			if tc.receipts {
+				args = append(args, "controller.nodeReceipts.enabled=true")
+			}
+			if tc.sources != "" {
+				args = append(args, "controller.nodeReceipts.hostNetworkSourceCIDRs="+tc.sources)
+			}
+			var sources []string
+			foundController, foundReceiptPort := false, false
+			for _, doc := range renderChart(t, args...) {
+				if doc["kind"] != "NetworkPolicy" {
+					continue
+				}
+				component := object(doc, "spec", "podSelector", "matchLabels")["component"]
+				foundController = foundController || component == "controller"
+				for _, raw := range contractValue[[]any](t, "ingress", object(doc, "spec")["ingress"]) {
+					rule := contractValue[map[string]any](t, "ingress rule", raw)
+					ports := contractValue[[]any](t, "ports", rule["ports"])
+					isReceiptPort := len(ports) == 1 && contractValue[map[string]any](t, "port", ports[0])["port"] == 9443
+					if component == "controller" && isReceiptPort {
+						foundReceiptPort = true
+					}
+					peers, _ := rule["from"].([]any)
+					for _, rawPeer := range peers {
+						peer := contractValue[map[string]any](t, "peer", rawPeer)
+						if peer["ipBlock"] == nil {
+							continue
+						}
+						if component != "controller" || !isReceiptPort {
+							t.Fatalf("host-network source affected unrelated ingress: %v", rule)
+						}
+						sources = append(sources, contractValue[string](t, "source CIDR", object(peer, "ipBlock")["cidr"]))
+					}
+				}
+			}
+			if !foundController || foundReceiptPort != tc.receipts || strings.Join(sources, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("controller=%t, receipt port=%t, sources=%v; want sources=%v", foundController, foundReceiptPort, sources, tc.want)
+			}
+		})
+	}
+	args := []string{"template", "invalid", "helm/warmor"}
+	for _, value := range append(trust, "controller.nodeReceipts.enabled=true", "controller.nodeReceipts.hostNetworkSourceCIDRs[0]=0.0.0.0/0") {
+		args = append(args, "--set", value)
+	}
+	if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "hostNetworkSourceCIDRs") {
+		t.Fatalf("expected rejection of a broad receipt ingress range: %v\n%s", err, out)
+	}
+}

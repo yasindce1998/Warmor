@@ -164,9 +164,15 @@ meaningfully resourceNames-limited. We deliberately do **not** bind
 `system:auth-delegator` (which additionally grants SubjectAccessReview creation),
 wildcards, cluster-admin, TokenRequests, Secrets or node writes. A namespaced
 Role grants pod get/list, get on the named daemon SA, and get on the named DS.
-Remove these bindings when disabling the feature. Review your CNI's hostNetwork
-behavior: NetworkPolicy isolation for host-network daemons is implementation-
-dependent, and TLS/authentication remains mandatory regardless.
+Remove these bindings when disabling the feature. A CNI can see remote
+host-network daemon requests as node traffic rather than traffic from the
+daemon Pod selector. With NetworkPolicy enabled, configure
+`controller.nodeReceipts.hostNetworkSourceCIDRs` if needed. List only the
+source addresses observed by the controller's ingress policy, as `/32` or
+`/128` entries. These may be CNI interface addresses instead of the Node's
+`InternalIP`. This only permits traffic to controller TCP 9443; the same TLS
+and pod-bound TokenReview checks still apply to every request. On CNIs that
+ignore host-network traffic, the network rule does not provide isolation.
 
 Direct binary deployments can use `warmor-controller --node-receipts` with the
 `--receipts-*` identity/roster/TLS/posture flags and daemon
@@ -203,6 +209,74 @@ activation seals telemetry attribution without discarding a genuine committed
 receipt identity. None of this wires canary telemetry into controller status.
 
 ## Evidence and limitations
+
+### Live two-node acceptance
+
+Use a disposable Kubernetes cluster with exactly two Ready Linux AMD64 nodes on
+separate VMs and no existing WarmorPolicy CRD. Build the daemon and controller
+images from the revision under test and make them available on both nodes. Use
+an explicit context and synchronize the workstation and both node clocks.
+Extract the chart from the revision immediately before receipts were added:
+
+```bash
+previous_chart=$(mktemp -d)
+git archive 09fdce91e925ec2cda67f5f0fee8df7db89fed36 deploy/helm/warmor \
+  | tar -x -C "$previous_chart"
+python3 scripts/kubernetes-receipts-e2e.py \
+  --context disposable-vm-cluster --dedicated-test-cluster \
+  --nodes worker-a worker-b \
+  --previous-chart "$previous_chart/deploy/helm/warmor" \
+  --daemon-image registry.example/warmor:test-commit \
+  --controller-image registry.example/warmor-controller:test-commit
+```
+
+If the CNI requires explicit host-network sources, pass a
+`--host-network-source-cidr` flag for each observed `/32` or `/128` source.
+
+The test uses the revision-under-test images throughout. It installs the
+pre-receipt chart in audit mode, applies the additive CRD update, then upgrades
+to the current chart with a test CA and projected tokens.
+It checks the actual artifact digest, exact CR UID/generation, audit posture,
+two fresh acknowledgements, `Pending` for an explicit empty selector, and
+last-known-good publication through an invalid edit. It also checks expiry
+while the controller is stopped, receipt recovery after a controller restart,
+and quorum loss and recovery when a required daemon is removed and replaced.
+It removes its Helm release, namespace and CRD by default;
+pass `--retain` to inspect a failure before disposing of the cluster. The test
+does not exercise kernel prevention, workload isolation or fleet backup restore.
+
+### Local K3s evidence (2026-12-03)
+
+The live harness passed on two separate Ubuntu 24.04.5 AMD64 KVM guests running
+K3s `v1.35.1+k3s1`, containerd `2.1.5-k3s1`, Flannel VXLAN, the K3s network
+policy controller, and unified cgroup v2 with the systemd driver. Both guests
+ran Linux `6.8.0-147-generic` with `bpf` in `/sys/kernel/security/lsm`.
+Warmor ran in audit mode throughout.
+
+- Daemon and controller images were built locally from `1230b4c`. The daemon
+  runtime image ID on both nodes was `sha256:af0c1f4dddb6b6def774cb295834652b10ad891a734c40b8bdbca75274a2831f`;
+  the controller ID was `sha256:a8fe53c616647eed6382ed503a82d4b6b7952c2b12ed41baa95e258fb5211b15`.
+- The pre-receipt chart and CRD at `09fdce9` were upgraded in place. Before
+  opt-in, publication reported `Applied=Unknown`; after opt-in, the controller
+  counted two fresh receipts for artifact
+  `6ee68f88e111537eceefa9a9db9a6933b07dddbce6b095425ce78295d3aae8a2`.
+- With only the Pod selector, the other node could not reach the receipt
+  listener. With the two observed Flannel source addresses (`10.42.0.0/32`
+  and `10.42.1.0/32`) configured, both daemons reached it with the chart's
+  NetworkPolicy enabled. Guest clock drift also stalled freshness checks until
+  both guests synchronized to the test workstation. These addresses are
+  specific to this cluster.
+- Selector `{}` remained `Pending`; invalid input retained the last accepted
+  publication. Corrected generations got new epochs, even with identical WASM.
+  Stored receipts expired while the controller was stopped. Restart recovered
+  the publication epoch. Removing one daemon withdrew `Applied`; its
+  replacement restored quorum with fresh measurements.
+
+This is local evidence for one Kubernetes stack. API-server outage,
+other runtimes and CNIs, and independently observed workload enforcement
+remain unqualified.
+
+### Unit and integration coverage
 
 Tests use owned fake HTTPS Kubernetes servers and real REST TokenReview/GET
 implementations, real HTTPS client/endpoint transport, forged identity/replay/

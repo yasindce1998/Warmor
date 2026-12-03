@@ -46,6 +46,7 @@
             "enabled": {"type": "boolean"}, "audience": {"type": "string"},
             "tlsSecretName": {"type": "string"}, "caConfigMapName": {"type": "string"},
             "requiredNodes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+            "hostNetworkSourceCIDRs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([0-9.]+/32|[0-9A-Fa-f:.]+/128)$"}},
             "maxAge": {"$ref": "#/definitions/duration"}
           }
         },
