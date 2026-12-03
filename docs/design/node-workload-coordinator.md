@@ -164,10 +164,50 @@ action one atomic transaction. A result must still be revalidated/fenced at
 activation/action commit. Unknown is never a verified host task or no-match Pod.
 Selectors must remain disabled/Pending under the main integration's safety gate.
 
-Tests use test-owned TLS HTTP, Unix fake gRPC servers, and proc/cgroup fixtures
-only. Fixture construction bypasses filesystem-superblock checks internally;
-there is no exported production bypass. No cluster, real runtime socket, host
-process inventory, privileged mount or kernel enforcement test is used.
+Coordinator tests use test-owned TLS HTTP, Unix fake gRPC servers, and proc/cgroup
+fixtures only. Fixture construction bypasses filesystem-superblock checks
+internally; there is no exported production bypass. The observation test below
+does not exercise the coordinator or access the runtime socket.
+
+## Check cgroup ID mapping on a real node
+
+The opt-in observation test compares `bpf_get_current_cgroup_id()` from the
+exec tracepoint to the cgroup v2 directory inode obtained via the same live
+host PID. Run it on the host of a disposable Kubernetes node with an already
+running test Pod on that node. The Pod needs `/bin/sh` and `sleep`, with UID
+and GID `65532`, no privileges and no service account token. Build and copy
+the test binary to the node:
+
+```sh
+CGO_ENABLED=0 go test -tags integration -c -o kube-cgroup.test ./internal/ebpf
+```
+
+Generate a fresh marker with `printf 'warmor-kube-cgroup-%s\n' "$(openssl rand -hex 12)"`.
+On the node, run the test as root in the host namespaces:
+
+```sh
+sudo env WARMOR_KUBE_EXEC_MARKER="$marker" ./kube-cgroup.test \
+  -test.v -test.run '^TestKubernetesExecCgroupObservation$' -test.timeout=65s
+```
+
+After `READY: Kubernetes exec cgroup observation`, use the same marker to
+trigger and hold an exec in that Pod:
+
+```sh
+kubectl --context "$lab_context" -n "$lab_namespace" exec "$pod" -- \
+  /bin/sh -c 'sleep 20; :' "$marker"
+```
+
+Require a real PASS on each node. This checks the ID relationship for the
+observed process and kernel; it does not establish exclusive ownership, a
+lifetime binding for delayed events, or a workload policy outcome.
+
+On 2026-12-03 this test passed on two Ubuntu 24.04.5 AMD64 KVM guests running
+Linux `6.8.0-147-generic`, K3s `v1.35.1+k3s1`, containerd `2.1.5-k3s1`, and
+cgroup v2 with the systemd driver. It used the checked-in BPF objects from
+`1230b4c`. Both Pods ran as UID/GID 65532; the tracepoint and host inode matched
+on both nodes. The observer binary had SHA-256
+`487100ac98407810a3bd6dc324056627621b98cb2f58bc9ee192bbc0c3eee749` on both guests.
 
 ## Local validation (2026-11-14)
 
