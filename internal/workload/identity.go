@@ -193,7 +193,7 @@ func join(node, runtime, id string, containers map[string][]*runtimeapi.Containe
 	}
 	s := ss[0]
 	if s.State != runtimeapi.PodSandboxState_SANDBOX_READY || s.Metadata == nil ||
-		p.UID == "" || p.Name == "" || p.Namespace == "" || p.Spec.NodeName != node ||
+		p.UID == "" || p.Name == "" || p.Namespace == "" || p.Spec.NodeName != node || p.DeletionTimestamp != nil ||
 		s.Metadata.Uid != string(p.UID) || s.Metadata.Name != p.Name || s.Metadata.Namespace != p.Namespace ||
 		c.Metadata.Name == "" || c.Metadata.Name != pc.status.Name || !declaredContainer(p, pc.kind, pc.status.Name) ||
 		pc.status.RestartCount < 0 || c.Metadata.Attempt != uint32(pc.status.RestartCount) ||
