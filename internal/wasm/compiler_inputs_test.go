@@ -7,10 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yasindce1998/warmor/internal/compiler"
 	"github.com/yasindce1998/warmor/pkg/api"
 )
+
+// These tests check compiler and evaluator semantics, not the evaluation
+// deadline. Leave the default and its dedicated timeout tests unchanged.
+const compiledInputsTestTimeout = 5 * time.Second
 
 func TestCompiledPolicyArgsAndNetworkOperation(t *testing.T) {
 	if !compiler.CargoAvailable() {
@@ -56,6 +61,7 @@ rules:
 	}
 	defer pool.Close(ctx)
 	ev := NewPolicyEvaluator(pool, "test")
+	ev.SetTimeout(compiledInputsTestTimeout)
 	for _, tc := range []struct {
 		name  string
 		event *api.Event
@@ -128,6 +134,7 @@ func TestCompiledUnknownInputPreservesRulePosture(t *testing.T) {
 			}
 			defer pool.Close(ctx)
 			evaluator := NewPolicyEvaluator(pool, "test")
+			evaluator.SetTimeout(compiledInputsTestTimeout)
 			// Simulate a sensor truncating a valid multibyte argument after
 			// its first UTF-8 byte, as well as an oversized callback input.
 			for _, arg := range []string{"\xff", strings.Repeat("a", 62) + "é"[:1], strings.Repeat("x", 16385)} {
@@ -184,6 +191,7 @@ func TestCompiledUnknownAuditCannotSuppressEnforcement(t *testing.T) {
 			}
 			defer pool.Close(ctx)
 			evaluator := NewPolicyEvaluator(pool, "test")
+			evaluator.SetTimeout(compiledInputsTestTimeout)
 			for _, arg := range []string{"--safe", "\xff", strings.Repeat("x", 16385)} {
 				result, err := evaluator.Evaluate(ctx, &api.Event{Process: &api.ProcessEvent{Filename: "/bin/forbidden", Args: []string{"tool", arg}}})
 				if err != nil || result.Action != api.ActionDeny || result.Audit {
