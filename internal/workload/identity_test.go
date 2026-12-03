@@ -79,6 +79,10 @@ func TestSnapshotRejectsIncompleteAndConflictingJoins(t *testing.T) {
 		{"no sandbox", func(in *Inputs) { in.Inventory.Sandboxes = nil }, IncompleteIdentity},
 		{"nil sandbox", func(in *Inputs) { in.Inventory.Sandboxes = []*runtimeapi.PodSandbox{nil} }, IncompleteIdentity},
 		{"no pod", func(in *Inputs) { in.Pods = nil }, IncompleteIdentity},
+		{"terminating pod with running status", func(in *Inputs) {
+			deleted := metav1.Now()
+			in.Pods[0].DeletionTimestamp = &deleted
+		}, IncompleteIdentity},
 		{"missing binding lifetime", func(in *Inputs) { in.Bindings[0].Lifetime = "" }, IncompleteIdentity},
 		{"shortened ID", func(in *Inputs) { in.Bindings[0].ContainerID = fullID[:12] }, IncompleteIdentity},
 		{"prefixed ID", func(in *Inputs) { in.Bindings[0].ContainerID = "containerd://" + fullID }, IncompleteIdentity},
