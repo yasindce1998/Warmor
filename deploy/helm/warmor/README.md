@@ -77,11 +77,19 @@ no `cargo`.
 | `priorityClass.*` | enabled, value 1000000000 | PriorityClass for the daemon pods (1000000000 is the K8s maximum for user-defined classes) |
 | `updateStrategy` | `RollingUpdate`, `maxUnavailable: 10%` | DaemonSet update strategy |
 | `networkPolicy.enabled` / `.extraEgress` | `true` / `[]` | Restrict daemon egress |
-| `podDisruptionBudget.*` | enabled, `maxUnavailable: 1` | PDB for the daemon |
+| `podDisruptionBudget.enabled` / `.minAvailable` | `false` / `1` | Optional integer floor for daemon pods during Eviction API requests |
 | `serviceMonitor.*` | disabled | Prometheus Operator ServiceMonitor |
 | `grafana.dashboardEnabled` | `false` | ConfigMap with the Grafana dashboard |
 | `alerting.*` | disabled | PrometheusRule with deny-rate, daemon-down, error-rate, loader-failure, dropped-events, WASM-error and map-sync alerts |
 | `webhook.enabled` | `false` | Enabling is rejected: no functional admission handler exists |
+
+DaemonSets have no `scale` subresource, so a disruption budget cannot use
+`maxUnavailable` or a percentage. The chart no longer creates a budget by
+default. On upgrade, remove the legacy `podDisruptionBudget.maxUnavailable`
+value and either disable the budget or explicitly enable it with an integer
+`minAvailable`. When reusing Helm values, export and edit the old settings and
+upgrade with `--reset-values -f <edited-values>`. This affects only Eviction API
+requests, not the DaemonSet's `updateStrategy` or `kubectl drain --ignore-daemonsets`.
 
 ## Optional controller and upgrades
 

@@ -64,6 +64,9 @@
       "type": {"enum": ["RollingUpdate", "OnDelete"]},
       "maxUnavailable": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "string", "pattern": "^([1-9]|[1-9][0-9]|100)%$"}]}
     }},
+    "podDisruptionBudget": {"type": "object", "properties": {
+      "enabled": {"type": "boolean"}, "minAvailable": {"type": "integer", "minimum": 0}
+    }},
     "serviceAccount": {"type": "object", "properties": {"create": {"type": "boolean"}, "name": {"type": "string"}}},
     "policy": {"type": "object", "additionalProperties": false, "properties": {"existingConfigMap": {"type": "string"}}}
   }

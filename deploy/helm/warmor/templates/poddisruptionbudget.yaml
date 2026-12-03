@@ -1,4 +1,10 @@
 {{- if .Values.podDisruptionBudget.enabled }}
+{{- if hasKey .Values.podDisruptionBudget "maxUnavailable" }}
+{{- fail "podDisruptionBudget.maxUnavailable is unsupported for DaemonSets; remove it and set an integer podDisruptionBudget.minAvailable" }}
+{{- end }}
+{{- if not (hasKey .Values.podDisruptionBudget "minAvailable") }}
+{{- fail "podDisruptionBudget.minAvailable is required when enabled" }}
+{{- end }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -6,8 +12,9 @@ metadata:
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 spec:
-  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
   selector:
     matchLabels:
       {{- include "warmor.selectorLabels" . | nindent 6 }}
+      component: daemon
 {{- end }}
