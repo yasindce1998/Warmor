@@ -43,7 +43,8 @@ requires all of these jobs from the **same run**, not a previous green branch:
 - Linux race tests, required Rust policy builds and compiled WASM contracts;
 - Go reachable-vulnerability checks and Rust resolved-lockfile vulnerability scans;
 - native portable Go tests and archive smoke tests on Linux AMD64/ARM64,
-  Windows AMD64 and macOS AMD64/ARM64 (macOS **tools only**);
+  Windows AMD64 and macOS AMD64/ARM64 (macOS **tools only**), plus standalone
+  enforcement outcomes on the Linux AMD64 archive's daemon in a stable-kernel VM;
 - native Linux AMD64/ARM64 container builds, CLI/default-policy smoke tests and
   image vulnerability scans;
 - lint/render checks on the **packaged** chart with release-specific
@@ -59,9 +60,13 @@ required via repository protection. The required generation, hook, standalone
 daemon and supervised Host VM outcomes use the same checked-in BPF objects and
 Go bindings as release builds. The source-build checks separately regenerate
 BPF with Clang 18 and 21. The VM evidence covers those embedded inputs on the
-tested kernels; packaged binary behavior, native ARM64 kernel enforcement and
-real-cluster isolation each require their own evidence. The supervised Host
-outcomes use the paired test-only phase profile.
+tested kernels. The Linux AMD64 archive producer runs the VM verifier and
+standalone daemon outcomes using the daemon extracted from the archive it will
+upload, recording the archive and daemon hashes. This runs for PRs, the weekly
+schedule, and tags. It covers the archive on the stable-kernel channel; the
+required 6.1.188 daemon job still runs separately. Neither covers container
+payloads, native ARM64 kernel enforcement, or real-cluster isolation. The
+supervised Host outcomes use the paired test-only phase profile.
 
 Archive smoke tests extract the final archive, verify its internal checksums
 and execute those extracted bytes. A stale output directory fails closed rather

@@ -3,7 +3,7 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is pinned to `main` at `5b0a203` (checked 2026-12-01).
+Merged status below is current through `main` at `11f4bdb` (checked 2026-12-01).
 
 ## Gate 1: standalone Linux enforcement — partial
 
@@ -79,6 +79,15 @@ Merged status below is pinned to `main` at `5b0a203` (checked 2026-12-01).
   outcomes. The [hosted PR run](https://github.com/yasindce1998/Warmor/actions/runs/46582626909)
   built Linux 6.1.188 on a cache miss, downloaded the same-run artifact, and
   passed the daemon outcomes.
+- [x] [PR #80](https://github.com/yasindce1998/Warmor/pull/80) switched required
+  outcome VMs to checked-in BPF inputs. At the PR head, the hosted
+  [generation, hook and IMA](https://github.com/yasindce1998/Warmor/actions/runs/46713258779),
+  [standalone daemon](https://github.com/yasindce1998/Warmor/actions/runs/46713258806)
+  and [supervised Host](https://github.com/yasindce1998/Warmor/actions/runs/46713258652)
+  checks passed. Independent Clang regeneration checks also passed.
+- [ ] Qualify packaged daemon enforcement in hosted CI. The standalone suite
+  passed locally on Linux 6.1.188 and 6.18.53 using the daemon extracted from a
+  Linux AMD64 test archive. The supervised Host phase profile is tested separately.
 - [ ] Validate the new publishing gates on an authorized release tag. The tag
   calls and publishers are intentionally skipped by PR validation.
 - [ ] Configure and verify protected branches and immutable release tags. GitHub

@@ -141,6 +141,9 @@ func TestRunnerArguments(t *testing.T) {
 		{[]string{"--help"}, 0},
 		{[]string{"--host"}, 2},
 		{[]string{"--build-only", "unexpected"}, 2},
+		{[]string{"--release-archive"}, 2},
+		{[]string{"--release-archive", "does-not-exist.tar.gz"}, 2},
+		{[]string{"--release-archive", "does-not-exist.tar.gz", "--policy-host"}, 2},
 	} {
 		cmd := exec.Command("bash", append([]string{"run-outcomes.sh"}, tc.args...)...)
 		err := cmd.Run()
