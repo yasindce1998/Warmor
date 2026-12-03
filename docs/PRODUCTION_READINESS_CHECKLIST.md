@@ -3,7 +3,7 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is current through `main` at `11f4bdb` (checked 2026-12-01).
+Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
 
 ## Gate 1: standalone Linux enforcement — partial
 
@@ -61,8 +61,11 @@ Merged status below is current through `main` at `11f4bdb` (checked 2026-12-01).
   assignments with opt-in atomic generation activation.
 - [ ] Qualify the single-writer store for the expected fleet size. The
   [durable heartbeat microbenchmark](POLICY_SERVER_STATE.md#measure-durable-heartbeat-cost)
-  measures serial transactions. Measure tail latency and errors under realistic
-  HTTPS traffic, retained policy history and the target filesystem.
+  measures serial transactions. [PR #81](https://github.com/yasindce1998/Warmor/pull/81)
+  added an [authenticated HTTPS load test](POLICY_SERVER_STATE.md#measure-authenticated-heartbeat-bursts)
+  with retained revisions and acknowledgement checks after reopening the store.
+  The recorded loopback run is a local baseline. Measure tail latency and errors
+  with realistic traffic and retained history on the target filesystem.
 - [ ] Measure load, loss and soak budgets under actual pod limits. Recordings
   and drop counters provide partial evidence; sinks remain best-effort.
 
@@ -85,13 +88,17 @@ Merged status below is current through `main` at `11f4bdb` (checked 2026-12-01).
   [standalone daemon](https://github.com/yasindce1998/Warmor/actions/runs/46713258806)
   and [supervised Host](https://github.com/yasindce1998/Warmor/actions/runs/46713258652)
   checks passed. Independent Clang regeneration checks also passed.
-- [ ] Qualify packaged daemon enforcement in hosted CI. The standalone suite
-  passed locally on Linux 6.1.188 and 6.18.53 using the daemon extracted from a
-  Linux AMD64 test archive. The supervised Host phase profile is tested separately.
+- [x] [PR #82](https://github.com/yasindce1998/Warmor/pull/82) gates the Linux AMD64
+  archive upload on verifier and standalone outcomes with the extracted daemon.
+  The [hosted PR job](https://github.com/yasindce1998/Warmor/actions/runs/46716525373/job/142894509493)
+  passed on Linux 7.2.2; the downloaded archive and extracted daemon matched the
+  digests in the retained VM evidence. Local archive runs also passed on Linux
+  6.1.188 and 6.18.53. The supervised Host gate uses a separate test-only build;
+  packaged Host execution is still unverified.
 - [ ] Validate the new publishing gates on an authorized release tag. The tag
   calls and publishers are intentionally skipped by PR validation.
 - [ ] Configure and verify protected branches and immutable release tags. GitHub
-  reported unprotected `main` and no repository rulesets on 2026-12-01. See
+  reported unprotected `main` and no repository rulesets on 2026-12-03. See
   [repository prerequisites](RELEASING.md#mandatory-repository-prerequisites).
 - [ ] Qualify native Windows eBPF and macOS ESF before advertising blocking on
   those platforms. Native ARM64 artifact smoke tests do not establish ARM64
