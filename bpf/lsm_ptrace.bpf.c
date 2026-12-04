@@ -68,7 +68,7 @@ int BPF_PROG(lsm_ptrace_check, struct task_struct *child, unsigned int mode)
 
 			// An audit-flagged deny is a would-be denial: log it, never block.
 			if (blocked)
-				return -1;
+				return lsm_deny_errno();
 			return 0;
 		}
 

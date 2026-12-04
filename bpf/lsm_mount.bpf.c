@@ -43,7 +43,7 @@ int BPF_PROG(lsm_mount_check, const char *dev_name, const struct path *path,
 
 			// An audit-flagged deny is a would-be denial: log it, never block.
 			if (blocked)
-				return -1;
+				return lsm_deny_errno();
 			return 0;
 		}
 
