@@ -215,8 +215,10 @@ delete the CR to remove it. Namespacing prevents source collisions, **not worklo
 isolation**: all accepted unscoped CRs still affect every watched node.
 
 The controller checks a managed-by label before overwriting an existing object
-and uses resourceVersion for writes. Conflicts trigger a fresh list/read on retry,
-not a stale blind overwrite. Run one writer; there is no leader election.
+and reads its resourceVersion before listing desired policies. A competing
+publication after that read invalidates the update. On conflict the next
+reconciliation reads the ConfigMap and re-lists policies. Run one writer;
+there is no leader election.
 Publications are mutable ConfigMaps, not immutable signed revision objects.
 
 A missing/corrupt snapshot or changed watch scope retains the previous ConfigMap

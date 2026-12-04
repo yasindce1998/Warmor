@@ -268,6 +268,10 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 		finished := c.now()
 		c.operations.record(finished, finished.Sub(started), reconcileErr)
 	}()
+	// Capture the ConfigMap precondition before listing desired policies. A
+	// concurrent publication after this read must invalidate our write, even
+	// if it happened before a slow policy list or compile finished.
+	existing, publicationErr := c.readConfigMap(ctx)
 	var list WarmorPolicyList
 	if err := c.kube.Get(ctx, c.policiesPath(), &list); err != nil {
 		return "", fmt.Errorf("list WarmorPolicies: %w", err)
@@ -293,7 +297,7 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 	}
 	// Acceptance is committed only in the atomic ConfigMap write containing
 	// both source snapshots and compiled bytes. Status is never the journal.
-	existing, err := c.readConfigMap(ctx)
+	err := publicationErr
 	if err == nil {
 		err = c.reconcilePublication(ctx, items, statuses, existing)
 	} else {
