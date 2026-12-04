@@ -209,6 +209,49 @@ cgroup v2 with the systemd driver. It used the checked-in BPF objects from
 on both nodes. The observer binary had SHA-256
 `487100ac98407810a3bd6dc324056627621b98cb2f58bc9ee192bbc0c3eee749` on both guests.
 
+## Probe event-time cgroup tokens on a real kernel
+
+`TestCgroupEventLifetimeProbe` uses a separate, test-only BPF program. It
+stores fixture tokens in `BPF_MAP_TYPE_CGRP_STORAGE` using open cgroup directory
+FDs. At `sys_enter_execve`, the observer reads the ID and token from the same
+RCU-protected cgroup object. It reports a zero token for a missing binding and
+does not allocate storage in the hook. It only records the test cgroups.
+
+From the repository root on Linux AMD64, build and copy both files to a
+disposable node with host cgroup v2, kernel BTF, and `/usr/bin/id`:
+
+```sh
+clang-18 -g -O2 -target bpfel -mcpu=v1 \
+  -c bpf/cgroup_lifetime_probe.bpf.c -o cgroup-lifetime-probe.o
+CGO_ENABLED=0 go test -tags integration -c -trimpath \
+  -o cgroup-lifetime.test ./internal/ebpf
+```
+
+On the node, run in the host PID and cgroup namespaces:
+
+```sh
+sudo env WARMOR_CGROUP_LIFETIME_PROBE_OBJECT=./cgroup-lifetime-probe.o \
+  ./cgroup-lifetime.test -test.v -test.run '^TestCgroupEventLifetimeProbe$' \
+  -test.count=5 -test.timeout=60s
+```
+
+The test delays reading until after token rotation, revocation, rebinding and
+cgroup deletion. It checks that nonroot exec samples retain the token (or its
+absence) observed for each event. The unrelated cgroup and same-path
+replacement both have no token. The test does not force numerical ID reuse.
+
+On 2026-12-03 the test passed five times on each of the two K3s guests described
+above, using separate private host cgroups, and verified cgroup cleanup. The
+tested ELF had SHA-256
+`63df08a46faef22c794229f547078256f48d2fdc076005b0e91cba0a8aeff167`.
+The test binary had SHA-256
+`5aa41bfa29579cb591b090b9dd06726ba1d24804ddf21e468accacffc65e1561`.
+
+No daemon code loads the probe. Runtime ownership, LSM support, Pod lifecycle,
+and policy isolation remain unverified. Integration must coordinate token
+retirement with binding freshness and fence asynchronous actions against the
+active binding and selection generation at commit.
+
 ## Local validation (2026-11-14)
 
 * `go test -race -count=30 -cover ./internal/workload/...`: passed; coordinator
