@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yasindce1998/warmor/internal/compiler"
+	"github.com/yasindce1998/warmor/internal/kube"
 )
 
 const testConfigMap = "warmor-system/warmor-effective-policy"
@@ -234,6 +235,53 @@ func TestReconcile_FailedUpdatesNeverAdvanceAcceptedSnapshot(t *testing.T) {
 				t.Fatal("retry did not converge after failure")
 			}
 		})
+	}
+}
+
+func TestReconcile_StaleListCannotReplaceNewerPublication(t *testing.T) {
+	_, restore := stubCompile(t)
+	defer restore()
+	api := newFakeAPI()
+	old := testCR("alpha", nil)
+	api.addCR(old)
+	ctl := newTestController(t, api, Options{})
+	reconcile(t, ctl)
+	previous := api.configMaps[testConfigMap]
+
+	key := old.Metadata.Namespace + "/" + old.Metadata.Name
+	newest := testCR("alpha", nil)
+	newest.Metadata.Generation = 3
+	newest.Spec.DefaultAction = "audit"
+	api.addCR(newest)
+	reconcile(t, ctl)
+	published := api.configMaps[testConfigMap]
+	if previous.Data[SnapshotDataKey] == published.Data[SnapshotDataKey] {
+		t.Fatal("fixture did not advance the publication")
+	}
+
+	// Replay the order in which a slow reconciliation can observe the states:
+	// generation 2 was returned by List, then another writer committed 3.
+	stale := testCR("alpha", nil)
+	stale.Metadata.Generation = 2
+	api.addCR(stale)
+	api.configMaps[testConfigMap] = previous
+	api.afterPolicyList = func() {
+		api.policies[key] = newest
+		api.configMaps[testConfigMap] = published
+	}
+	writes := api.configMapPUTs
+	statusWrites := api.statusPUTs[key]
+	_, err := ctl.Reconcile(context.Background())
+	var apiErr *kube.StatusError
+	if api.configMapPUTs != writes || api.configMaps[testConfigMap] != published || api.statusPUTs[key] != statusWrites {
+		t.Fatal("stale reconciliation changed the generation 3 publication or status")
+	}
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusConflict || !strings.Contains(err.Error(), "update ConfigMap:") {
+		t.Fatalf("stale publication did not conflict: %v", err)
+	}
+	reconcile(t, ctl)
+	if newest.Status == nil || newest.Status.AcceptedGeneration != 3 || api.configMapPUTs != writes {
+		t.Fatal("fresh reconciliation did not retain generation 3")
 	}
 }
 

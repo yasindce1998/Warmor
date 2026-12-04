@@ -28,6 +28,7 @@ type fakeAPI struct {
 	configMapPUTs       int
 	configMapWriteError int
 	conflicts           int
+	afterPolicyList     func()
 }
 
 func newFakeAPI() *fakeAPI {
@@ -80,6 +81,10 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 				}
 			}
 			writeJSON(w, list)
+			if f.afterPolicyList != nil {
+				f.afterPolicyList()
+				f.afterPolicyList = nil
+			}
 		case resource == "warmorpolicies" && len(parts) == 4 && parts[3] == "status":
 			key := ns + "/" + name
 			var body WarmorPolicy
@@ -112,6 +117,10 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 			cr, ok := f.policies[key]
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if body.Metadata.ResourceVersion != cr.Metadata.ResourceVersion {
+				w.WriteHeader(http.StatusConflict)
 				return
 			}
 			f.statusPUTs[key]++
@@ -174,7 +183,8 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 					return
 				}
 				f.configMapPUTs++
-				body.Metadata.ResourceVersion = cm.Metadata.ResourceVersion
+				f.rv++
+				body.Metadata.ResourceVersion = fmt.Sprint(f.rv)
 				f.configMaps[key] = &body
 				writeJSON(w, &body)
 			default:
