@@ -197,12 +197,14 @@ recovery, key or trust rollback, server replacement, or other datastores.
 
 ### Reservation interruption before the API write
 
-A Linux regression uses the real on-disk ledger and a fake Kubernetes API.
-It stops the reconcile after the ledger commits the candidate but before the
-ConfigMap write. A replacement controller reopens the ledger, rejects the old
-ConfigMap for both publication and receipt solicitation, and preserves the
-newer reservation. This exercises refusal at that specific boundary; it does
-not exercise a process kill, restore the missing candidate, or qualify recovery
+A Linux regression runs the writer in a separate process with the real
+on-disk ledger and a fake Kubernetes API. The writer exits without cleanup
+after the durable commit but before the ConfigMap write. A replacement
+controller reopens the ledger and verifies the reserved envelope and WASM,
+then refuses publication and receipt solicitation while the API still holds
+the old ConfigMap. This covers refusal after writer process loss at that
+boundary. Neither the API nor the ledger has the reserved journal in this
+case, so the regression does not restore the publication or qualify recovery
 after power loss.
 
 ## Experimental Linux audit deployment

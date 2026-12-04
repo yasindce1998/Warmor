@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/yasindce1998/warmor/internal/compiler"
 	"github.com/yasindce1998/warmor/internal/crypto/publication"
@@ -199,42 +202,63 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 	}
 }
 
-// Stop at the boundary between the durable reservation and the first API
-// write. Use the real store so the replacement reads the floor from disk.
-type stopAfterReservation struct {
+const exitAfterReservation = 42
+
+// Exit without running defers, after fsync but before the ConfigMap write.
+// The replacement must reopen the ledger after the kernel releases its lock.
+type exitAfterReservationLedger struct {
 	*publication.CheckpointStore
 }
 
-var errStoppedAfterReservation = errors.New("test stop after durable reservation")
-
-func (s stopAfterReservation) Commit(v publication.Verified, trust publication.TrustRevision) error {
+func (s exitAfterReservationLedger) Commit(v publication.Verified, trust publication.TrustRevision) error {
 	if err := s.CheckpointStore.Commit(v, trust); err != nil {
 		return err
 	}
-	return errStoppedAfterReservation
+	os.Exit(exitAfterReservation)
+	return nil
 }
 
 func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
 	stubReceiptCompile(t)
-	ctx := context.Background()
-	api := newFakeAPI()
-	cr := testCR("alpha", nil)
-	api.addCR(cr)
-	ctl := newTestController(t, api, Options{})
+	const helper = "WARMOR_TEST_EXIT_AFTER_PUBLICATION_RESERVATION"
+	opts := Options{Namespace: "warmor-system", ConfigMapNamespace: "warmor-system", ConfigMapName: "warmor-effective-policy"}
 	target := publication.Target{
-		InstallationID: "installation-a", Namespace: ctl.opts.ConfigMapNamespace,
-		Name: ctl.opts.ConfigMapName, WatchNamespace: ctl.opts.Namespace,
+		InstallationID: "installation-a", Namespace: opts.ConfigMapNamespace,
+		Name: opts.ConfigMapName, WatchNamespace: opts.Namespace,
 	}
-	pubKey, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	// Both test processes use the same fixture key, never a provisioned key.
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	publicKey, ok := key.Public().(ed25519.PublicKey)
+	if !ok {
+		t.Fatal("invalid fixture public key type")
 	}
 	trust, err := publication.NewTrustRevision(publication.Trust{
-		Target: target, Era: "initial", Keys: map[string]ed25519.PublicKey{"signer": pubKey},
+		Target: target, Era: "initial", Keys: map[string]ed25519.PublicKey{"signer": publicKey},
 	}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv(helper) == "1" {
+		store, err := publication.OpenCheckpointStore(os.Getenv(helper+"_STATE"), target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		ctl := New(kube.New(&kube.Config{BaseURL: os.Getenv(helper + "_API")}), opts)
+		if err := ctl.EnableSigning("signer", key, trust, exitAfterReservationLedger{store}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = ctl.Reconcile(ctx)
+		t.Fatalf("reconcile returned before exiting at the reservation boundary: %v", err)
+	}
+	api := newFakeAPI()
+	cr := testCR("alpha", nil)
+	api.addCR(cr)
+	server := httptest.NewServer(api.handler(t))
+	t.Cleanup(server.Close)
+	ctl := New(kube.New(&kube.Config{BaseURL: server.URL}), opts)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -255,15 +279,20 @@ func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	const cmKey = "warmor-system/warmor-effective-policy"
+	api.mu.Lock()
 	previous := api.configMaps[cmKey]
 	puts := api.configMapPUTs
 	cr.Metadata.Generation++
-	ctl.signing.store = stopAfterReservation{store}
-	if _, err := ctl.Reconcile(ctx); !errors.Is(err, errStoppedAfterReservation) {
-		t.Fatalf("unexpected result before API write: %v", err)
-	}
+	api.mu.Unlock()
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSignedControllerRestartAfterReservationBeforeWrite$")
+	cmd.Env = append(os.Environ(), helper+"=1", helper+"_API="+server.URL, helper+"_STATE="+dir)
+	output, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != exitAfterReservation {
+		t.Fatalf("writer did not exit after reservation: %v\n%s", err, output)
 	}
 	reopened, err := publication.OpenCheckpointStore(dir, target)
 	if err != nil {
@@ -278,13 +307,19 @@ func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
 	if err != nil || reserved.Sequence != 8 || reserved.ID == "" || reserved.ID == before.SignedPublicationID {
 		t.Fatalf("reservation was lost across restart: %+v (%v)", reserved, err)
 	}
+	if candidate, err := reopened.Recover(trust); err != nil || candidate.Checkpoint() != reserved {
+		t.Fatalf("reserved envelope and WASM were not recoverable: %+v (%v)", candidate.Checkpoint(), err)
+	}
 	if _, err := restarted.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
 		t.Fatalf("replacement tried to reconcile without its exact reservation: %v", err)
 	}
 	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, publication.ErrReplay) {
 		t.Fatalf("replacement could solicit receipts for the old publication: %v", err)
 	}
-	if api.configMapPUTs != puts || api.configMaps[cmKey] != previous {
+	api.mu.Lock()
+	written := api.configMapPUTs != puts || api.configMaps[cmKey] != previous
+	api.mu.Unlock()
+	if written {
 		t.Fatal("interruption or restart replaced the previous publication")
 	}
 	if got, err := reopened.InstallTrust(trust); err != nil || got != reserved {
