@@ -51,8 +51,11 @@ Local qualification is called out separately from hosted evidence.
   [PR #97](https://github.com/yasindce1998/Warmor/pull/97) has
   [local two-node audit evidence](design/controller-publication-trust.md#local-k3s-signed-controller-and-receipts-drill)
   for explicit enrollment, same-WASM signer rotation, and fresh authenticated
-  exact-publication receipts after an orderly controller restart. Datastore
-  rollback, crash/power-loss continuity, and handover fencing remain open.
+  exact-publication receipts after an orderly controller restart. The
+  [signed ConfigMap rollback drill](design/controller-publication-trust.md#local-k3s-signed-configmap-rollback)
+  rejected stale bytes after writer replacement and restored fresh quorum from
+  the saved exact current publication. Datastore rollback, crash/power-loss
+  continuity, and handover fencing remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

@@ -148,8 +148,27 @@ The release, namespace, CRD and host checkpoint directories were removed.
 Log SHA-256: `64cd4e0c01bb4ec9697c90960f005cec44474688666d773e9581647ff7214dae`.
 
 This was a clean enrollment and orderly restart on one stack. It leaves
-datastore rollback, crash-gap recovery, power loss, writer handover and
-independent selected/unrelated Pod outcomes open.
+datastore rollback, crash-gap recovery, power loss, writer handover and independent
+selected/unrelated Pod outcomes open.
+
+### Local K3s signed ConfigMap rollback
+
+A separate drill reused the exact `c4b0677` controller and daemon images on
+that stack. A node-wide audit edit advanced the policy generation and the
+signed sequence from 2 to 3. After the ConfigMap was replaced with the signed
+sequence-2 bytes, the replacement controller and both daemons rejected the
+lower sequence. After the old receipts expired, the policy reported
+`SnapshotUnavailable` with no applied-node count, and the separate writer
+ledger and both daemon checkpoints still matched the exact sequence-3 ID.
+
+Restoring the saved sequence-3 envelope, WASM and journal recovered `Active`
+with two fresh exact receipts, measured after restoration. The ConfigMap
+content and all three checkpoints still matched the saved sequence-3
+publication. The release, namespace, CRD and host checkpoint directories were
+removed. Log SHA-256:
+`03f301929fa4c10717eee2237c0d3e7b74ea35733fb936a90f3ea5359a67f6de`.
+This recovery used the saved exact current bytes with the desired policy still
+at generation 2. It does not recover a missing candidate from the ledger alone.
 
 ### Reservation interruption before the API write
 
