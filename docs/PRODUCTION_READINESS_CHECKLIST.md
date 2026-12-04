@@ -56,8 +56,11 @@ Local qualification is called out separately from hosted evidence.
   rejected stale bytes after writer replacement and restored fresh quorum from
   the saved exact current publication. The [same-host signed SQLite drill](design/controller-publication-trust.md#local-k3s-signed-sqlite-rollback)
   also rejected the restored stale publication and required manual recovery of
-  the newer desired input and exact bytes before fresh quorum. Recovery without
-  those bytes, crash/power-loss continuity, and handover fencing remain open.
+  the newer desired input and exact bytes before fresh quorum. The
+  [unsigned-to-signed migration drill](design/controller-publication-trust.md#local-k3s-unsigned-to-signed-migration)
+  preserved policy identity and required explicit enrollment of the existing
+  worker before fresh signed quorum. New-node admission, recovery without the
+  exact bytes, crash/power-loss continuity, and handover fencing remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

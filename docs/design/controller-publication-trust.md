@@ -148,8 +148,31 @@ The release, namespace, CRD and host checkpoint directories were removed.
 Log SHA-256: `64cd4e0c01bb4ec9697c90960f005cec44474688666d773e9581647ff7214dae`.
 
 This was a clean enrollment and orderly restart on one stack. It leaves
-datastore rollback, crash-gap recovery, power loss, writer handover and independent
+crash-gap recovery, power loss, writer handover and independent
 selected/unrelated Pod outcomes open.
+
+### Local K3s unsigned-to-signed migration
+
+On the same two nodes with the same `c4b0677` images and CRD, the unsigned
+receipt-enabled release reached `Active` with two fresh receipts. A Helm
+upgrade switched the controller to a separate signed ConfigMap with a new UID
+and epoch, built from the current validated policy at its original UID and
+generation. The legacy ConfigMap stayed unchanged. The `OnDelete` DaemonSet
+strategy let the drill replace the daemons one at a time after signed
+publication succeeded.
+
+The existing worker's replacement daemon had no signed checkpoint and refused
+startup. While it was unready, the policy was `Published` with one applied
+node. Explicit worker enrollment used the sequence from the operator's host
+writer ledger. After replacing that Pod, the policy regained `Active` with two
+fresh receipts measured after enrollment; both daemon checkpoints matched the
+exact writer reservation. Cleanup of the release, namespace, CRD and host
+checkpoints was verified. Log SHA-256:
+`620569a1db17f1968b945ddee15d264bd2501f3d72e11adda625ede13a0c7349`.
+
+This covered an existing worker's first signed enrollment during a controlled
+audit migration. It leaves new Kubernetes node admission, concurrent policy
+changes during enrollment, and released-binary upgrades open.
 
 ### Local K3s signed ConfigMap rollback
 
