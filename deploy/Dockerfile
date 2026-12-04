@@ -31,9 +31,15 @@ RUN apt-get update \
       linux-libc-dev=6.12.118-1 \
       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
       libzstd1=1.5.7+dfsg-1+deb13u1 \
+      libssl3t64=3.5.10-1~deb13u1 \
+      openssl=3.5.10-1~deb13u1 \
+      openssl-provider-legacy=3.5.10-1~deb13u1 \
  && test "$(dpkg-query -W -f='${Version}' linux-libc-dev)" = '6.12.118-1' \
  && test "$(dpkg-query -W -f='${Version}' zlib1g)" = '1:1.3.dfsg+really1.3.1-1+deb13u1' \
- && test "$(dpkg-query -W -f='${Version}' libzstd1)" = '1.5.7+dfsg-1+deb13u1' \
+  && test "$(dpkg-query -W -f='${Version}' libzstd1)" = '1.5.7+dfsg-1+deb13u1' \
+  && test "$(dpkg-query -W -f='${Version}' libssl3t64)" = '3.5.10-1~deb13u1' \
+  && test "$(dpkg-query -W -f='${Version}' openssl)" = '3.5.10-1~deb13u1' \
+  && test "$(dpkg-query -W -f='${Version}' openssl-provider-legacy)" = '3.5.10-1~deb13u1' \
  && rm -rf /var/lib/apt/lists/*
 RUN rustup target add wasm32-unknown-unknown
 ENV CARGO_NET_OFFLINE=true
