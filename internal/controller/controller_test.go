@@ -27,6 +27,7 @@ type fakeAPI struct {
 	statusPUTs          map[string]int
 	configMapPUTs       int
 	configMapWriteError int
+	configMapReplyError int // the write succeeds, but the client sees an error
 	conflicts           int
 	afterPolicyList     func()
 }
@@ -186,6 +187,10 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 				f.rv++
 				body.Metadata.ResourceVersion = fmt.Sprint(f.rv)
 				f.configMaps[key] = &body
+				if f.configMapReplyError != 0 {
+					w.WriteHeader(f.configMapReplyError)
+					return
+				}
 				writeJSON(w, &body)
 			default:
 				t.Errorf("unexpected configmap method %s", r.Method)

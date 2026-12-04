@@ -6,12 +6,14 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
 
 	"github.com/yasindce1998/warmor/internal/compiler"
 	"github.com/yasindce1998/warmor/internal/crypto/publication"
+	"github.com/yasindce1998/warmor/internal/kube"
 	"github.com/yasindce1998/warmor/internal/nodereceipt"
 	"github.com/yasindce1998/warmor/internal/policybuild"
 	"github.com/yasindce1998/warmor/internal/wasm/wasmtest"
@@ -79,6 +81,16 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 		}
 		return m
 	}
+	// Fresh enrollment must not bless an unsigned ConfigMap at the signed target.
+	api.configMaps[cmKey] = &ConfigMap{BinaryData: map[string][]byte{PolicyDataKey: defaultWASM}}
+	if _, err := ctl.Reconcile(ctx); err == nil {
+		t.Fatal("signed controller imported an unsigned ConfigMap")
+	}
+	floor, err := store.InstallTrust(initial)
+	if err != nil || floor.Sequence != 7 || floor.ID != "" {
+		t.Fatalf("unsigned input advanced the ledger: %+v (%v)", floor, err)
+	}
+	delete(api.configMaps, cmKey)
 	reconcile(ctl)
 	read(ctl, 7, 0)
 	cr := testCR("alpha", nil)
@@ -131,23 +143,58 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 	}
 	reconcile(rotated)
 	read(rotated, 9, 1)
-	// A failed request may have been delivered. A restart must not reuse
-	// its reserved sequence or accept the previously served journal as current.
+	// A failed response may follow a successful write. The exact candidate on
+	// the server can be reused by a replacement controller without re-signing.
 	cr.Metadata.Generation++
 	cr.Spec.Selector = nil
-	api.configMapWriteError = http.StatusInternalServerError
+	api.configMapReplyError = http.StatusInternalServerError
 	if _, err := rotated.Reconcile(ctx); err == nil {
-		t.Fatal("failed publication request reported success")
+		t.Fatal("failed publication response reported success")
 	}
-	api.configMapWriteError = 0
-	floor, err := store.InstallTrust(rotated.signing.trust)
-	if err != nil || floor.Sequence != 10 {
-		t.Fatalf("failed request reused or lost its reservation: %+v (%v)", floor, err)
+	api.configMapReplyError = 0
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := rotated.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
-		t.Fatalf("publish after ambiguous write did not require recovery: %v", err)
+	reopened, err := publication.OpenCheckpointStore(dir, target)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := rotated.publishedManifest(ctx); !errors.Is(err, publication.ErrReplay) {
+	defer reopened.Close()
+	restarted := New(ctl.kube, ctl.opts)
+	if err := restarted.EnableSigning("new", newKey, rotated.signing.trust, reopened); err != nil {
+		t.Fatal(err)
+	}
+	committed := read(restarted, 10, 1)
+	reconcile(restarted)
+	if got := read(restarted, 10, 1); got.ID() != committed.ID() {
+		t.Fatal("restart changed the exact publication after a failed response")
+	}
+	// A competing update changes the API precondition, even if it only edits
+	// metadata. The unpublished reservation is still consumed and fences reuse.
+	cr.Metadata.Generation++
+	api.afterPolicyList = func() {
+		api.rv++
+		api.configMaps[cmKey].Metadata.ResourceVersion = fmt.Sprint(api.rv)
+	}
+	var conflict *kube.StatusError
+	if _, err := restarted.Reconcile(ctx); !errors.As(err, &conflict) || conflict.Code != http.StatusConflict {
+		t.Fatalf("stale publication request did not conflict: %v", err)
+	}
+	floor, err = reopened.InstallTrust(rotated.signing.trust)
+	if err != nil || floor.Sequence != 11 || floor.ID == committed.SignedPublicationID {
+		t.Fatalf("conflicted write reused or lost its reservation: %+v (%v)", floor, err)
+	}
+	if _, err := restarted.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
+		t.Fatalf("publish after conflict did not require recovery: %v", err)
+	}
+	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, publication.ErrReplay) {
 		t.Fatalf("stale ConfigMap could still solicit receipts: %v", err)
+	}
+	delete(api.configMaps, cmKey)
+	if _, err := restarted.Reconcile(ctx); err == nil || api.configMaps[cmKey] != nil {
+		t.Fatalf("missing reserved publication was replaced: %v", err)
+	}
+	if got, err := reopened.InstallTrust(rotated.signing.trust); err != nil || got != floor {
+		t.Fatalf("missing ConfigMap advanced the reservation: %+v (%v)", got, err)
 	}
 }

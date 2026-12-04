@@ -47,6 +47,12 @@ Local qualification is called out separately from hosted evidence.
 - [x] Compare the [exec event cgroup ID with the host cgroup v2 inode](design/node-workload-coordinator.md#check-cgroup-id-mapping-on-a-real-node)
   for nonroot pods on both nodes. This does not prove runtime ownership or
   event-time lifetime.
+- [ ] Qualify signed controller publication recovery and writer handover. Draft
+  [PR #97](https://github.com/yasindce1998/Warmor/pull/97) has
+  [local two-node audit evidence](design/controller-publication-trust.md#local-k3s-signed-controller-and-receipts-drill)
+  for explicit enrollment, same-WASM signer rotation, and fresh authenticated
+  exact-publication receipts after an orderly controller restart. Datastore
+  rollback, crash/power-loss continuity, and handover fencing remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

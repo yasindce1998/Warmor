@@ -127,6 +127,30 @@ This drill used a fixture signer and checked readiness and local checkpoints;
 it did not exercise controller signing, authenticated receipt transport, crash
 or power-loss durability, or independent workload isolation outcomes.
 
+### Local K3s signed controller and receipts drill
+
+At `c4b06776cd0798745dbb478f2c64444c3d062855`, the experimental Helm profile
+ran one pinned controller and one daemon per node on the same two-node K3s
+stack. The controller (SHA-256
+`87a8143af122cd2fa98086f6654e4c28470b1d8c44b3d01acab0dd74c601a4f8`) and
+daemons (SHA-256
+`6fb481efa7f315c6b4e1955915b1ee1c93d37218b76251fbcb56f669d0c9c6d9`)
+were built from a clean checkout and run in local lab images. The drill
+kept NetworkPolicy, verified TLS and pod-bound TokenReview enabled.
+
+The policy reached `Active` with two fresh exact signed activation receipts.
+With overlapping trust, rotation advanced sequence 2 to 3 and changed the
+envelope ID and epoch while retaining the same WASM digest. The controller
+regained quorum after the previous receipt lifetime, then regained it again
+after retiring the old key and restarting the controller on its existing
+ledger. An explicit `{}` selector stayed `Pending` with no applied-node count.
+The release, namespace, CRD and host checkpoint directories were removed.
+Log SHA-256: `64cd4e0c01bb4ec9697c90960f005cec44474688666d773e9581647ff7214dae`.
+
+This was a clean enrollment and orderly restart on one stack. It leaves
+datastore rollback, crash-gap recovery, power loss, writer handover and
+independent selected/unrelated Pod outcomes open.
+
 ## Experimental Linux audit deployment
 
 Enable `controller.signedPublication` only with compatible daemon and
