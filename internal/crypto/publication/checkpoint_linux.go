@@ -21,10 +21,9 @@ const (
 )
 
 var (
-	ErrState         = errors.New("invalid controller publication checkpoint state")
-	ErrClosed        = errors.New("controller publication checkpoint store closed")
-	ErrIndeterminate = errors.New("controller publication checkpoint durability indeterminate; stop activation and reopen")
-	ErrNoCommit      = errors.New("no committed controller publication")
+	ErrState    = errors.New("invalid controller publication checkpoint state")
+	ErrClosed   = errors.New("controller publication checkpoint store closed")
+	ErrNoCommit = errors.New("no committed controller publication")
 )
 
 type checkpointState struct {

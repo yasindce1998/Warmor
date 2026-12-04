@@ -30,6 +30,8 @@ var (
 	ErrSignature = errors.New("controller publication signature verification failed")
 	ErrContent   = errors.New("controller publication content mismatch")
 	ErrReplay    = errors.New("controller publication below checkpoint or conflicts at the same sequence")
+	// ErrIndeterminate is also used by platform-independent activation code.
+	ErrIndeterminate = errors.New("controller publication checkpoint durability indeterminate; stop activation and reopen")
 )
 
 // Target is provisioned independently of the publication. Empty WatchNamespace
