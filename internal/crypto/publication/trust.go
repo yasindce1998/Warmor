@@ -18,6 +18,11 @@ type TrustRevision struct {
 	id       string
 }
 
+// Equal reports whether both operator revision and exact key set match.
+func (r TrustRevision) Equal(other TrustRevision) bool {
+	return r.revision == other.revision && r.id == other.id
+}
+
 // NewTrustRevision pins the target, era and exact key set at revision. Only a
 // trusted operator may advance revision. An explicit empty key set revokes all
 // signers. This constructor grants no authority

@@ -1,7 +1,7 @@
 # Signed controller publication v1
 
-This package implements the wire format, file reads, and a Linux checkpoint
-store. The controller, daemon, and Helm chart do not use it yet.
+The Linux daemon has an opt-in node-wide audit path for this wire format.
+Controller signing and Helm provisioning are not wired yet.
 
 The wire is exactly the compact JSON emitted by `Sign`, with no trailing
 newline. The Ed25519 signature covers `warmor/controller-publication/ed25519/v1`
@@ -35,6 +35,32 @@ runtime compatibility before committing, serialize trust changes with activation
 and report the new identity only after live activation succeeds. Local recovery
 tests inject file and directory sync errors; they do not cover VM power loss or
 kernel/evaluator continuity.
+
+## Daemon enrollment and audit activation
+
+Use an operator-managed trust file in a trusted local directory. Trust writers
+must acquire an exclusive `flock` on the stable `<trust-file>.lock` before
+atomically replacing the file. Never rename or remove the lock file; the daemon
+takes the same lock while installing trust and preparing or committing an
+activation. The expected installation, ConfigMap namespace/name and watch scope
+come from independently provisioned daemon arguments.
+
+Provision an existing mode-0700 checkpoint directory. Under the same identity
+that will run the daemon, use `--controller-publication-enroll=N` with the
+`--controller-publication-{trust,state,installation,namespace,name}` arguments
+and, for namespaced watches, `--controller-publication-watch-namespace`. Obtain
+`N` independently from the operator. Enrollment exits without starting capture
+and refuses existing state. To run, omit `--controller-publication-enroll` and
+add `--audit` and `--controller-publication-dir` pointing to the root of a
+ConfigMap projection containing only `signed-publication.json` and `policy.wasm`.
+Signed receipt clients derive their manifest from the committed evaluator rather
+than `--receipt-manifest`. They still require the pod-bound token and receipt CA.
+
+Restart recovers the exact local commit when available and re-verifies it with
+current trust. Projection errors keep the last authorized audit evaluator.
+Invalid trust, revocation without an admissible replacement, and uncertain
+commit durability withdraw readiness by stopping the daemon. Audit activation
+does not qualify enforcement continuity or workload selector routing.
 
 ## Local K3s projection evidence
 

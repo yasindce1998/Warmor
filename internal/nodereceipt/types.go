@@ -75,13 +75,13 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("legacy manifest cannot include a signed publication identity")
 		}
 	case ManifestVersionSigned:
-		if !validDigest(m.SignedPublicationID) {
+		if !validDigest(m.SignedPublicationID) || m.Sources == nil {
 			return fmt.Errorf("signed manifest requires an exact publication identity")
 		}
 	default:
 		return fmt.Errorf("unsupported receipt manifest version")
 	}
-	if !validDigest(m.PublicationEpoch) || m.Revision == "" || m.Compiler == "" || m.ArtifactCompiler == "" || (m.DefaultAction != "allow" && m.DefaultAction != "deny" && m.DefaultAction != "log") || !validDigest(m.Digest) || !validDigest(m.SnapshotDigest) || len(m.Sources) == 0 || m.ABI == 0 {
+	if !validDigest(m.PublicationEpoch) || m.Revision == "" || m.Compiler == "" || m.ArtifactCompiler == "" || (m.DefaultAction != "allow" && m.DefaultAction != "deny" && m.DefaultAction != "log") || !validDigest(m.Digest) || !validDigest(m.SnapshotDigest) || (m.Version == ManifestVersionLegacy && len(m.Sources) == 0) || m.ABI == 0 {
 		return fmt.Errorf("no eligible desired manifest")
 	}
 	seen := map[string]bool{}
