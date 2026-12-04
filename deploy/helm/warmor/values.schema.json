@@ -40,6 +40,18 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"}, "image": {"$ref": "#/definitions/image"},
+        "signedPublication": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "installationID": {"type": "string", "maxLength": 128},
+            "keyID": {"type": "string", "maxLength": 128},
+            "signingSecretName": {"type": "string"},
+            "controllerNode": {"type": "string"},
+            "controllerHostPath": {"type": "string"},
+            "daemonHostPath": {"type": "string"}
+          }
+        },
         "nodeReceipts": {
           "type": "object", "additionalProperties": false,
           "properties": {

@@ -1,7 +1,6 @@
 # Controller publication trust and recovery design
 
-**Proposed.** The controller still serves unsigned policy through a mutable
-ConfigMap. The qualified same-cluster [SQLite restore](authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
+**Default mode remains unsigned.** The qualified same-cluster [SQLite restore](authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
 preserves that publication's epoch. Pod-bound receipts authenticate self-reports;
 they do not authorize publications. This design leaves all selectors `Pending`.
 
@@ -113,3 +112,52 @@ and datastore recovery before changing the replica strategy.
   the configured signing mode.
 - Keep signed fleet assignments and workload selector isolation on their own
   acceptance paths; a node-wide controller signature establishes neither.
+
+### Local K3s daemon audit drill
+
+At `d72e9ba0df4367207745c0876e7e15bf4db6247d`, both disposable Ubuntu
+24.04.5 AMD64/BPF LSM nodes on K3s `v1.35.1+k3s1` ran the same standalone
+daemon (SHA-256 `eebbd786143532a2ccf0c98b6e3fc81a7928169393836aea4a17de0cfccdbbd4`).
+Both enrolled, reached Ready, rejected changed WASM, committed a new signer
+over identical bytes, rejected the lower sequence, and recovered sequence 2
+after Pod replacement while the old signer was still projected. Removing all
+keys withdrew readiness on both nodes. The namespace and lab host state were
+removed. Log SHA-256: `ba49d57a722b31951e694b3dfda9c09c161372cc8b03bc8b01ea5798e72308a9`.
+This drill used a fixture signer and checked readiness and local checkpoints;
+it did not exercise controller signing, authenticated receipt transport, crash
+or power-loss durability, or independent workload isolation outcomes.
+
+## Experimental Linux audit deployment
+
+Enable `controller.signedPublication` only with compatible daemon and
+controller images. The chart uses `<fullname>-signed-policy`, separate from
+the legacy ConfigMap. Bootstrap from the current validated policy resources
+and image default. An existing file at the signed ConfigMap name must be an
+exact verified ledger reservation; an unsigned journal is never imported.
+Before changing an existing installation, resolve invalid CR edits whose old
+unsigned accepted generations must be retained.
+
+Provision dedicated host directories outside the Kubernetes datastore restore
+domain. On the pinned controller host, provide `trust.json` and an empty mode
+0700 `ledger/`, accessible to UID 1000. On every daemon host, provide its own
+`trust.json` and mode 0700 `state/`. Trust must name the independently chosen
+installation, era, key IDs and exact ConfigMap namespace/name and watch scope
+(use an empty watch namespace for cluster-wide mode). Run controller enrollment
+as UID 1000 using `--publication-enroll=N`, `--publication-{installation,trust,ledger}`
+and the exact ConfigMap and watch arguments. Enroll each daemon separately with
+its `--controller-publication-enroll=N` and corresponding target and trust flags.
+Use operator-established sequence minima, not values read from a projection.
+Provision an Ed25519 PKCS#8 PEM as `private-key.pem` in the controller-only Secret.
+
+The controller reserves the exact verified envelope and WASM in its ledger
+before sending the ConfigMap write. The next reconcile and the receipt server
+require that exact reservation. If a write is lost or ambiguous and the exact
+reservation is absent, this version stops publishing and soliciting receipts.
+It does not automatically reissue a signed publication, delete the ledger, or
+accept a restored lower sequence. Operator recovery from this mismatch, host
+loss, and authorized era changes still require a qualified recovery protocol.
+Keep one `Recreate` writer pinned to its ledger host. For key rotation, stage
+overlapping public trust first, replace the writer with the new key, confirm
+fresh receipts, then retire the old key. Controller signer and trust inputs are
+read at startup; daemon trust file updates use the stable lock documented in
+the [publication package](../../internal/crypto/publication/README.md).

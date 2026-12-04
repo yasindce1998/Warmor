@@ -1,7 +1,7 @@
 # Signed controller publication v1
 
-The Linux daemon has an opt-in node-wide audit path for this wire format.
-Controller signing and Helm provisioning are not wired yet.
+The Linux daemon and controller have an opt-in node-wide audit path for this
+wire format. See the [chart provisioning notes](../../../docs/design/controller-publication-trust.md#experimental-linux-audit-deployment).
 
 The wire is exactly the compact JSON emitted by `Sign`, with no trailing
 newline. The Ed25519 signature covers `warmor/controller-publication/ed25519/v1`
