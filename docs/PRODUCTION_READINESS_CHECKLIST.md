@@ -3,7 +3,8 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
+Merged status below is current through `main` at `573114c` (checked 2026-12-03).
+Local qualification is called out separately from hosted evidence.
 
 ## Gate 1: standalone Linux enforcement — partial
 
@@ -43,6 +44,9 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
 - [x] Verify [K3s control-plane stop/start and SQLite datastore restore](design/authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
   on the same two-node stack. Recovery required fresh reports for the restored
   publication, and a write made after the backup did not survive.
+- [x] Compare the [exec event cgroup ID with the host cgroup v2 inode](design/node-workload-coordinator.md#check-cgroup-id-mapping-on-a-real-node)
+  for nonroot pods on both nodes. This does not prove runtime ownership or
+  event-time lifetime.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
@@ -66,11 +70,11 @@ Merged status below is current through `main` at `6f36019` (checked 2026-12-03).
   passed on [Linux 6.1.188 and 6.18.53 after merging #75](https://github.com/yasindce1998/Warmor/actions/runs/46674538718).
   It checks fresh revision acknowledgements, exec outcomes, and persistence of
   the reverted policy across a canary restart with the server offline.
-- [ ] Verify policy server and agent recovery across multiple nodes in fleet
-  assignment mode. The Kubernetes receipt drills are separate; receipt mode
-  and fleet assignment mode cannot be combined. The single-VM fleet drill
-  covers legacy assignments with opt-in atomic generation activation. Signed
-  fleet recovery remains open.
+- [x] Verify [legacy fleet assignment recovery across two real nodes](POLICY_SERVER_STATE.md#local-two-node-legacy-recovery).
+  The separate host-service drill used the K3s guests and independent nonroot
+  exec outcomes in private cgroups.
+- [ ] Verify multi-node recovery with signed fleet assignments and qualify the
+  Kubernetes deployment and persistence model for fleet mode.
 - [ ] Qualify the single-writer store for the expected fleet size. The
   [durable heartbeat microbenchmark](POLICY_SERVER_STATE.md#measure-durable-heartbeat-cost)
   measures serial transactions. [PR #81](https://github.com/yasindce1998/Warmor/pull/81)

@@ -192,6 +192,41 @@ with a fresh sequence. The legacy abort API and restoring an old snapshot do not
 override the agent's replay protection. A fleet-wide recovery drill is still
 required before claiming the production recovery gate.
 
+### Local two-node legacy recovery
+
+The reference server and canary agent ran on one Ubuntu 24.04.5 AMD64 KVM
+guest, and the baseline agent ran on a second. Both were K3s `v1.35.1+k3s1`
+nodes with Linux `6.8.0-147-generic` and cgroup v2. The fleet components ran as
+host services over TLS with distinct JWT agent principals. Receipt
+mode was off. Enforcement used opt-in atomic generations and `--require-lsm`
+with an exact, private test cgroup per node.
+
+The test checked successful nonroot execution of both probe files before either
+daemon started. It then required fresh acknowledgements for the exact policy ID,
+version and SHA-256, plus independent exec allow/`EPERM` outcomes as UID/GID
+65534. The 50% rollout changed the canary's outcomes while leaving the baseline
+unchanged. The server was stopped, its private state was restored to a new path,
+and the original upload files were removed. Both agents retained their outcomes
+while the server was offline. The restored server recovered the same rollout
+cohorts and received new acknowledgements. Manual abort returned both agents to
+the baseline, which the canary still enforced after restarting with the server
+offline. The drill stopped all test services and removed the test cgroups and
+live credentials.
+
+The local run on 2026-12-03 used both binaries from the clean AMD64 build of
+[`c904feb`](https://github.com/yasindce1998/Warmor/commit/c904feb29c38c0279e5f49e7041a1c5e72341f5d)
+([PR #91](https://github.com/yasindce1998/Warmor/pull/91)). SHA-256 digests:
+
+| Input or evidence | SHA-256 |
+|---|---|
+| `warmor-daemon` | `dfc51dfc9b2dd2b3ec121f18136a45042b1f7749f43b9338d85506a46f22a795` |
+| `warmor-server` | `05cc22953a0012a7bd6ec6302b743ba02503dd05b86aada2fe33e895fd09a5a5` |
+| `fleet-two-nodes-pr91.log` | `18668eb93c1ac05b641e45295465af0d8e862e95904371d92b4d4881b8e24ec2` |
+
+This lab result covers legacy fleet assignment recovery. Signed assignments,
+automatic rollback, Kubernetes pod lifecycle and selector isolation need
+separate evidence.
+
 ## Embedded API compatibility
 
 `NewStore()` and `NewServer` without `ServerConfig.Store` remain ephemeral.
