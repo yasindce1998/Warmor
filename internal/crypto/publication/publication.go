@@ -1,5 +1,6 @@
 // Package publication authenticates exact Kubernetes controller publications.
-// It does not load trust, persist checkpoints, or activate policy.
+// It also provides a Linux checkpoint store; it does not provision trust or
+// activate policy.
 package publication
 
 import (
@@ -98,10 +99,14 @@ func validDigest(s string) bool {
 	return err == nil
 }
 
+func (t Target) valid() bool {
+	return token(t.InstallationID, 128) && token(t.Namespace, 63) && token(t.Name, 253) &&
+		(t.WatchNamespace == "" || token(t.WatchNamespace, 63))
+}
+
 func (p Publication) validate() error {
 	t := p.Target
-	if p.Format != Format || p.Sequence == 0 || !token(t.InstallationID, 128) || !token(p.Era, 128) ||
-		!token(t.Namespace, 63) || !token(t.Name, 253) || (t.WatchNamespace != "" && !token(t.WatchNamespace, 63)) ||
+	if p.Format != Format || p.Sequence == 0 || !t.valid() || !token(p.Era, 128) ||
 		!token(p.KeyID, 128) || !validDigest(p.Epoch) || !token(p.Revision, 128) || !validDigest(p.ArtifactDigest) || !validDigest(p.SnapshotDigest) ||
 		!token(p.Compiler, 256) || !token(p.ArtifactCompiler, 256) || p.ABI == 0 ||
 		(p.DefaultAction != "allow" && p.DefaultAction != "deny" && p.DefaultAction != "log") || p.Sources == nil || len(p.Sources) > 2048 {
@@ -213,6 +218,7 @@ type Trust struct {
 type Verified struct {
 	publication Publication
 	id          string
+	signer      [ed25519.PublicKeySize]byte
 }
 
 func (v Verified) Publication() Publication {
@@ -281,5 +287,5 @@ func VerifyArtifact(wire, wasm []byte, trust Trust, floor Checkpoint) (Verified,
 		(p.Sequence == floor.Sequence && floor.ID != "" && id != floor.ID) {
 		return Verified{}, ErrReplay
 	}
-	return Verified{publication: p, id: id}, nil
+	return Verified{publication: p, id: id, signer: [ed25519.PublicKeySize]byte(key)}, nil
 }

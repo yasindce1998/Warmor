@@ -27,11 +27,11 @@ func ReadProjection(dir string, trust Trust, floor Checkpoint) (Verified, []byte
 }
 
 func readGeneration(generation *os.File, trust Trust, floor Checkpoint) (Verified, []byte, error) {
-	wire, err := readProjectedFile(generation, DataKey, MaxEnvelopeBytes)
+	wire, err := readRegularFileAt(generation, DataKey, MaxEnvelopeBytes)
 	if err != nil {
 		return Verified{}, nil, fmt.Errorf("read publication envelope: %w", err)
 	}
-	wasm, err := readProjectedFile(generation, "policy.wasm", MaxProjectedBytes-len(wire))
+	wasm, err := readRegularFileAt(generation, "policy.wasm", MaxProjectedBytes-len(wire))
 	if err != nil {
 		return Verified{}, nil, fmt.Errorf("read publication artifact: %w", err)
 	}
@@ -42,10 +42,10 @@ func readGeneration(generation *os.File, trust Trust, floor Checkpoint) (Verifie
 	return verified, wasm, nil
 }
 
-func readProjectedFile(generation *os.File, name string, limit int) ([]byte, error) {
-	// A Kubernetes atomic-writer generation contains regular files. Reject
-	// symlinks and open nonblocking so a malformed fixture cannot hang on a FIFO.
-	fd, err := unix.Openat(int(generation.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+func readRegularFileAt(dir *os.File, name string, limit int) ([]byte, error) {
+	// Only fixed, single-component names are passed by callers. Reject symlinks
+	// and open nonblocking so a malformed file cannot hang the reader on a FIFO.
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
