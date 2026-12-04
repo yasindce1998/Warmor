@@ -621,7 +621,7 @@ func (c *Controller) syncConfigMap(ctx context.Context, existing *ConfigMap, was
 		if err := json.Unmarshal([]byte(snapshot), &accepted); err != nil {
 			return false, err
 		}
-		manifest := nodereceipt.Manifest{Version: 1, Revision: hash, Digest: digest(wasm), SnapshotDigest: digest([]byte(snapshot)), Compiler: compilerIdentity, ABI: c.publicationABI, Posture: c.receiptPosture}
+		manifest := nodereceipt.Manifest{Version: nodereceipt.ManifestVersionLegacy, Revision: hash, Digest: digest(wasm), SnapshotDigest: digest([]byte(snapshot)), Compiler: compilerIdentity, ABI: c.publicationABI, Posture: c.receiptPosture}
 		metadata, metadataErr := policybuild.Read(wasm)
 		if len(accepted.Sources) > 0 && (metadataErr != nil || metadata == nil || metadata.Compiler != compiler.Identity || metadata.DefaultAction != c.publicationDefaultAction) {
 			return false, fmt.Errorf("receipt publication requires current artifact build metadata")

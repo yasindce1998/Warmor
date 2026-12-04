@@ -50,6 +50,9 @@ func (c *Controller) publishedManifest(ctx context.Context) (nodereceipt.Manifes
 	if err := json.Unmarshal([]byte(cm.Data[nodereceipt.ManifestDataKey]), &m); err != nil {
 		return m, err
 	}
+	if m.Version != nodereceipt.ManifestVersionLegacy {
+		return m, fmt.Errorf("unsigned controller requires a legacy receipt manifest")
+	}
 	if err := m.Validate(); err != nil {
 		return m, err
 	}

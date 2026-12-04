@@ -232,7 +232,7 @@ func (s *CheckpointStore) write(state checkpointState) error {
 	if err != nil {
 		return err
 	}
-	defer s.root.Remove(temp)
+	defer func() { _ = s.root.Remove(temp) }()
 	_, err = f.Write(data)
 	if err == nil {
 		err = s.syncFile(f)
