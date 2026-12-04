@@ -304,9 +304,8 @@ OCI hook container bindings are the planned identity source).
 ## Security posture
 
 - Controller-mode policies are **unsigned**; agents in this mode must not
-  run `--verify-key` (the same stance as `--policy-fallback`). Signed
-  controller policies are a follow-up (the ed25519 machinery from
-  `warmor-policy-bundle` would slot into the publish step).
+  run `--verify-key` (the same stance as `--policy-fallback`). See the proposed
+  [signed publication and recovery design](controller-publication-trust.md).
 - Default RBAC is a namespaced Role: warmorpolicies
   get/list/watch + status update, and configmaps in the release
   namespace. `controller.watchAllNamespaces` switches the CR access to a
