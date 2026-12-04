@@ -295,7 +295,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--no-install-recommends --only-upgrade --no-remove", rust_base)
         for package, version in (("linux-libc-dev", "6.12.118-1"),
                                  ("zlib1g", "1:1.3.dfsg+really1.3.1-1+deb13u1"),
-                                 ("libzstd1", "1.5.7+dfsg-1+deb13u1")):
+                                 ("libzstd1", "1.5.7+dfsg-1+deb13u1"),
+                                 ("libssl3t64", "3.5.10-1~deb13u1"),
+                                 ("openssl", "3.5.10-1~deb13u1"),
+                                 ("openssl-provider-legacy", "3.5.10-1~deb13u1")):
             self.assertIn(f"{package}={version}", rust_base)
             self.assertIn(f"dpkg-query -W -f='${{Version}}' {package})\" = '{version}'", rust_base)
         self.assertIn("RUN rustup target add wasm32-unknown-unknown", rust_base)
