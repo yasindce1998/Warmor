@@ -151,6 +151,16 @@ This was a clean enrollment and orderly restart on one stack. It leaves
 datastore rollback, crash-gap recovery, power loss, writer handover and
 independent selected/unrelated Pod outcomes open.
 
+### Reservation interruption before the API write
+
+A Linux regression uses the real on-disk ledger and a fake Kubernetes API.
+It stops the reconcile after the ledger commits the candidate but before the
+ConfigMap write. A replacement controller reopens the ledger, rejects the old
+ConfigMap for both publication and receipt solicitation, and preserves the
+newer reservation. This exercises refusal at that specific boundary; it does
+not exercise a process kill, restore the missing candidate, or qualify recovery
+after power loss.
+
 ## Experimental Linux audit deployment
 
 Enable `controller.signedPublication` only with compatible daemon and
@@ -175,8 +185,10 @@ Provision an Ed25519 PKCS#8 PEM as `private-key.pem` in the controller-only Secr
 
 The controller reserves the exact verified envelope and WASM in its ledger
 before sending the ConfigMap write. The next reconcile and the receipt server
-require that exact reservation. If a write is lost or ambiguous and the exact
-reservation is absent, this version stops publishing and soliciting receipts.
+require the ConfigMap to contain that exact publication, including the journal
+whose digest is signed in the envelope. The ledger does not store the journal.
+If a write is lost or ambiguous and the ConfigMap does not contain the exact
+reservation, this version stops publishing and soliciting receipts.
 It does not automatically reissue a signed publication, delete the ledger, or
 accept a restored lower sequence. Operator recovery from this mismatch, host
 loss, and authorized era changes still require a qualified recovery protocol.

@@ -198,3 +198,96 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 		t.Fatalf("missing ConfigMap advanced the reservation: %+v (%v)", got, err)
 	}
 }
+
+// Stop at the boundary between the durable reservation and the first API
+// write. Use the real store so the replacement reads the floor from disk.
+type stopAfterReservation struct {
+	*publication.CheckpointStore
+}
+
+var errStoppedAfterReservation = errors.New("test stop after durable reservation")
+
+func (s stopAfterReservation) Commit(v publication.Verified, trust publication.TrustRevision) error {
+	if err := s.CheckpointStore.Commit(v, trust); err != nil {
+		return err
+	}
+	return errStoppedAfterReservation
+}
+
+func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
+	stubReceiptCompile(t)
+	ctx := context.Background()
+	api := newFakeAPI()
+	cr := testCR("alpha", nil)
+	api.addCR(cr)
+	ctl := newTestController(t, api, Options{})
+	target := publication.Target{
+		InstallationID: "installation-a", Namespace: ctl.opts.ConfigMapNamespace,
+		Name: ctl.opts.ConfigMapName, WatchNamespace: ctl.opts.Namespace,
+	}
+	pubKey, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := publication.NewTrustRevision(publication.Trust{
+		Target: target, Era: "initial", Keys: map[string]ed25519.PublicKey{"signer": pubKey},
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := publication.EnrollCheckpointStore(dir, trust, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := ctl.EnableSigning("signer", key, trust, store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctl.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, err := ctl.publishedManifest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cmKey = "warmor-system/warmor-effective-policy"
+	previous := api.configMaps[cmKey]
+	puts := api.configMapPUTs
+	cr.Metadata.Generation++
+	ctl.signing.store = stopAfterReservation{store}
+	if _, err := ctl.Reconcile(ctx); !errors.Is(err, errStoppedAfterReservation) {
+		t.Fatalf("unexpected result before API write: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := publication.OpenCheckpointStore(dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	restarted := New(ctl.kube, ctl.opts)
+	if err := restarted.EnableSigning("signer", key, trust, reopened); err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := reopened.InstallTrust(trust)
+	if err != nil || reserved.Sequence != 8 || reserved.ID == "" || reserved.ID == before.SignedPublicationID {
+		t.Fatalf("reservation was lost across restart: %+v (%v)", reserved, err)
+	}
+	if _, err := restarted.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
+		t.Fatalf("replacement tried to reconcile without its exact reservation: %v", err)
+	}
+	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, publication.ErrReplay) {
+		t.Fatalf("replacement could solicit receipts for the old publication: %v", err)
+	}
+	if api.configMapPUTs != puts || api.configMaps[cmKey] != previous {
+		t.Fatal("interruption or restart replaced the previous publication")
+	}
+	if got, err := reopened.InstallTrust(trust); err != nil || got != reserved {
+		t.Fatalf("refused restart changed the reservation: %+v (%v)", got, err)
+	}
+}
