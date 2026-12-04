@@ -65,6 +65,9 @@ func TestCheckpointSurvivesRestartAndTrustRetirement(t *testing.T) {
 	if err != nil || floor.Sequence != 10 || floor.ID != "" {
 		t.Fatalf("enrolled floor: %+v, %v", floor, err)
 	}
+	if _, err := s.Recover(old); !errors.Is(err, ErrNoCommit) {
+		t.Fatalf("enrollment is not an activation: %v", err)
+	}
 	verify := func(wire []byte, r TrustRevision, floor Checkpoint) Verified {
 		t.Helper()
 		v, err := VerifyArtifact(wire, wasm, r.VerificationTrust(), floor)
@@ -111,6 +114,7 @@ func TestCheckpointSurvivesRestartAndTrustRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = s.Close() }()
 	for _, r := range []TrustRevision{old, overlap, conflict} {
 		if _, err := s.InstallTrust(r); !errors.Is(err, ErrTrust) {
 			t.Fatalf("restart accepted old or conflicting trust revision %d: %v", r.revision, err)
@@ -123,11 +127,21 @@ func TestCheckpointSurvivesRestartAndTrustRetirement(t *testing.T) {
 	if v := verify(secondWire, retired, floor); s.Commit(v, retired) != nil {
 		t.Fatal("exact committed publication did not reopen idempotently")
 	}
+	recovered, err := s.Recover(retired)
+	if err != nil || recovered.Checkpoint() != second.Checkpoint() || string(recovered.Artifact()) != "artifact" {
+		t.Fatalf("exact rotated artifact was not recoverable: %v, %v", recovered.Checkpoint(), err)
+	}
 	if _, err := s.InstallTrust(denied); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Commit(second, retired); !errors.Is(err, ErrTrust) {
 		t.Fatalf("deny-all allowed prior trust to commit: %v", err)
+	}
+	if _, err := s.Recover(retired); !errors.Is(err, ErrTrust) {
+		t.Fatalf("deny-all allowed recovery with an outdated trust mark: %v", err)
+	}
+	if _, err := s.Recover(denied); !errors.Is(err, ErrSignature) {
+		t.Fatalf("deny-all allowed recovery of retired signer: %v", err)
 	}
 }
 
@@ -167,6 +181,9 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A mutable projection/cache buffer is not the persisted candidate.
+	clear(wire)
+	clear(wasm)
 	fault := errors.New("injected sync error")
 	s.syncFile = func(*os.File) error { return fault }
 	if err := s.Commit(v, trust); !errors.Is(err, fault) || errors.Is(err, ErrIndeterminate) {
@@ -183,6 +200,9 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	if _, err := s.InstallTrust(trust); !errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("indeterminate store still exposed a floor: %v", err)
 	}
+	if _, err := s.Recover(trust); !errors.Is(err, ErrIndeterminate) {
+		t.Fatalf("indeterminate store exposed a recovery artifact: %v", err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +212,10 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	}
 	if got, err := s.InstallTrust(trust); got != v.Checkpoint() || err != nil {
 		t.Fatalf("reopen did not recover the visible renamed record: %+v, %v", got, err)
+	}
+	recovered, err := s.Recover(trust)
+	if err != nil || recovered.Checkpoint() != v.Checkpoint() || string(recovered.Artifact()) != "artifact" {
+		t.Fatalf("reopen did not recover exact candidate bytes: %v, %v", recovered.Checkpoint(), err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

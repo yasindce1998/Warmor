@@ -39,7 +39,7 @@ func readGeneration(generation *os.File, trust Trust, floor Checkpoint) (Verifie
 	if err != nil {
 		return Verified{}, nil, err
 	}
-	return verified, wasm, nil
+	return verified, verified.Artifact(), nil
 }
 
 func readRegularFileAt(dir *os.File, name string, limit int) ([]byte, error) {

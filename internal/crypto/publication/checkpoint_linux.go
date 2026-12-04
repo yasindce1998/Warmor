@@ -16,13 +16,15 @@ import (
 
 const (
 	checkpointFile = "controller-publication.json"
-	maxStateBytes  = 4096
+	// Leave room for base64 of the bounded envelope and WASM, plus metadata.
+	maxStateBytes = (MaxProjectedBytes+4)/3*4 + 4096
 )
 
 var (
 	ErrState         = errors.New("invalid controller publication checkpoint state")
 	ErrClosed        = errors.New("controller publication checkpoint store closed")
 	ErrIndeterminate = errors.New("controller publication checkpoint durability indeterminate; stop activation and reopen")
+	ErrNoCommit      = errors.New("no committed controller publication")
 )
 
 type checkpointState struct {
@@ -30,6 +32,8 @@ type checkpointState struct {
 	Floor         Checkpoint `json:"floor"`
 	TrustRevision uint64     `json:"trustRevision"`
 	TrustID       string     `json:"trustID"`
+	Envelope      []byte     `json:"envelope,omitempty"`
+	WASM          []byte     `json:"wasm,omitempty"`
 }
 
 type checkpointRecord struct {
@@ -37,10 +41,10 @@ type checkpointRecord struct {
 	SHA256 string          `json:"sha256"`
 }
 
-// CheckpointStore holds the durable publication floor and operator trust mark
-// in one record. Use a dedicated private directory on trusted local storage
-// that supports flock, atomic rename and fsync and is never restored with the
-// controller datastore. It does not cache or activate an evaluator.
+// CheckpointStore holds the durable publication floor, exact committed artifact,
+// and operator trust mark in one record. Use a dedicated private directory on
+// trusted local storage that supports flock, atomic rename and fsync and is
+// never restored with the controller datastore. It does not activate an evaluator.
 type CheckpointStore struct {
 	mu       sync.Mutex
 	root     *os.Root
@@ -138,9 +142,15 @@ func lockCheckpointDir(path string) (*CheckpointStore, error) {
 }
 
 func (s checkpointState) valid(target Target) bool {
-	return target.valid() && s.Version == 1 && s.Floor.Target == target && token(s.Floor.Era, 128) &&
-		s.Floor.Sequence != 0 && (s.Floor.ID == "" || validDigest(s.Floor.ID)) &&
-		s.TrustRevision != 0 && validDigest(s.TrustID)
+	if !target.valid() || s.Version != 1 || s.Floor.Target != target || !token(s.Floor.Era, 128) ||
+		s.Floor.Sequence == 0 || s.TrustRevision == 0 || !validDigest(s.TrustID) {
+		return false
+	}
+	if s.Floor.ID == "" {
+		return len(s.Envelope) == 0 && len(s.WASM) == 0
+	}
+	return len(s.Envelope) != 0 && len(s.WASM) != 0 && withinBudget(len(s.Envelope), len(s.WASM), 0) &&
+		validDigest(s.Floor.ID) && digest(s.Envelope) == s.Floor.ID
 }
 
 func encodeCheckpoint(state checkpointState) ([]byte, error) {
@@ -182,10 +192,35 @@ func (s *CheckpointStore) InstallTrust(trust TrustRevision) (Checkpoint, error) 
 	return state.Floor, nil
 }
 
-// Commit is for the durable publication boundary after candidate preparation
-// and local compatibility checks, before activation or receipt reporting. The
-// caller must make the exact verified candidate recoverable before calling it.
-// A failed or uncertain commit must not be acknowledged.
+// Recover re-verifies the exact durable publication under the currently
+// installed trust. A caller must recheck runtime compatibility before use.
+func (s *CheckpointStore) Recover(trust TrustRevision) (Verified, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writable(); err != nil {
+		return Verified{}, err
+	}
+	state := s.state
+	if trust.revision != state.TrustRevision || trust.id != state.TrustID {
+		return Verified{}, ErrTrust
+	}
+	if state.Floor.ID == "" {
+		return Verified{}, ErrNoCommit
+	}
+	v, err := VerifyArtifact(state.Envelope, state.WASM, trust.trust, state.Floor)
+	if err != nil {
+		return Verified{}, err
+	}
+	if v.Checkpoint() != state.Floor {
+		return Verified{}, ErrState
+	}
+	return v, nil
+}
+
+// Commit atomically persists the floor and the bytes needed to recover the
+// candidate without the projection. Use after preparation and compatibility
+// checks and before live activation. A failed or uncertain commit must not be
+// acknowledged.
 func (s *CheckpointStore) Commit(v Verified, trust TrustRevision) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -209,9 +244,13 @@ func (s *CheckpointStore) Commit(v Verified, trust TrustRevision) error {
 		return ErrReplay
 	}
 	if next == state.Floor {
+		if !bytes.Equal(state.Envelope, v.wire) || !bytes.Equal(state.WASM, v.wasm) {
+			return ErrState
+		}
 		return nil
 	}
 	state.Floor = next
+	state.Envelope, state.WASM = v.wire, v.wasm
 	return s.write(state)
 }
 

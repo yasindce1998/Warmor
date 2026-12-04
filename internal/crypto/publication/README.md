@@ -6,7 +6,8 @@ store. The controller, daemon, and Helm chart do not use it yet.
 The wire is exactly the compact JSON emitted by `Sign`, with no trailing
 newline. The Ed25519 signature covers `warmor/controller-publication/ed25519/v1`
 followed by a zero byte and the exact compact `publication` object. The
-publication ID is SHA-256 of that signature input. Fields and source order
+publication ID is SHA-256 of the complete canonical envelope, including its
+signature. Fields and source order
 are fixed by the v1 encoding. An explicit empty `sources` array denotes no
 accepted CRs. A target and recovery era are configured independently of keys
 and publications; every verification also requires a nonzero enrollment floor
@@ -24,12 +25,16 @@ JSON file with `version: 1`, `target`, `era`, a positive `revision`, and `keys`
 to replace this file. An explicit empty `keys` object revokes all signers.
 
 The operator explicitly enrolls the store at an independently supplied sequence
-floor. The store persists the exact committed publication and the trust revision
-in one record on private local storage outside the controller datastore's restore
-domain. Missing state, stale or conflicting trust, and uncertain durability fail
-closed. Era changes require a separate operator recovery protocol. Before using
-the store in an activation path, make the exact candidate recoverable and
-serialize evaluator changes with trust installation and checkpoint commit.
+floor. The store atomically persists the signed envelope, exact WASM, checkpoint,
+and trust revision in one record on private local storage outside the controller
+datastore's restore domain. `Recover` re-verifies the stored bytes under the
+installed trust revision without reading the projection. Missing state, stale
+or conflicting trust, and uncertain durability fail closed. Era changes require
+a separate operator recovery protocol. Activation callers must prepare and check
+runtime compatibility before committing, serialize trust changes with activation,
+and report the new identity only after live activation succeeds. Local recovery
+tests inject file and directory sync errors; they do not cover VM power loss or
+kernel/evaluator continuity.
 
 ## Local K3s projection evidence
 

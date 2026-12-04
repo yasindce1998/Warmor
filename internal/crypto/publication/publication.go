@@ -219,12 +219,19 @@ type Verified struct {
 	publication Publication
 	id          string
 	signer      [ed25519.PublicKeySize]byte
+	wire        []byte
+	wasm        []byte
 }
 
 func (v Verified) Publication() Publication {
 	p := v.publication
 	p.Sources = slices.Clone(p.Sources)
 	return p
+}
+
+// Artifact returns a copy of the exact verified bytes for evaluator preparation.
+func (v Verified) Artifact() []byte {
+	return bytes.Clone(v.wasm)
 }
 
 // Checkpoint returns a candidate for persistence only as part of a successful
@@ -236,7 +243,7 @@ func (v Verified) Checkpoint() Checkpoint {
 
 // Verify authenticates supplied bytes against a locally configured target, era,
 // key set and mandatory nonzero sequence floor. Inputs must remain immutable
-// through verification and any subsequent use of those same bytes.
+// during verification. The result owns the exact envelope and artifact bytes.
 func Verify(wire, wasm, snapshot []byte, trust Trust, floor Checkpoint) (Verified, error) {
 	if !withinBudget(len(wire), len(wasm), len(snapshot)) {
 		return Verified{}, ErrInvalid
@@ -282,10 +289,10 @@ func VerifyArtifact(wire, wasm []byte, trust Trust, floor Checkpoint) (Verified,
 	if err := p.checkArtifact(wasm); err != nil {
 		return Verified{}, err
 	}
-	id := digest(input)
+	id := digest(wire)
 	if floor.Sequence == 0 || (floor.ID != "" && !validDigest(floor.ID)) || p.Sequence < floor.Sequence ||
 		(p.Sequence == floor.Sequence && floor.ID != "" && id != floor.ID) {
 		return Verified{}, ErrReplay
 	}
-	return Verified{publication: p, id: id, signer: [ed25519.PublicKeySize]byte(key)}, nil
+	return Verified{publication: p, id: id, signer: [ed25519.PublicKeySize]byte(key), wire: bytes.Clone(wire), wasm: bytes.Clone(wasm)}, nil
 }

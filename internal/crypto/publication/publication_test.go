@@ -43,12 +43,16 @@ func TestExactPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	committed := first.Checkpoint()
-	if committed.Target != target || committed.Era != p.Era || committed.Sequence != p.Sequence || !validDigest(committed.ID) {
+	if committed.Target != target || committed.Era != p.Era || committed.Sequence != p.Sequence || committed.ID != digest(wire) {
 		t.Fatalf("unexpected checkpoint: %+v", committed)
 	}
 	first.Publication().Sources[0].Generation++
 	if first.Publication().Sources[0].Generation != 2 {
 		t.Fatal("verified source slice was mutable")
+	}
+	first.Artifact()[0] ^= 1
+	if !bytes.Equal(first.Artifact(), wasm) {
+		t.Fatal("verified artifact was mutable")
 	}
 	if _, err := Verify(wire, wasm, snapshot, trust, committed); err != nil {
 		t.Fatalf("exact replay at committed sequence should be idempotent: %v", err)
@@ -93,6 +97,12 @@ func TestExactPublication(t *testing.T) {
 	}
 	if _, err := Verify(detached, wasm, snapshot, trust, committed); !errors.Is(err, ErrSignature) {
 		t.Fatalf("detached WASM signature accepted: %v", err)
+	}
+	// Reusing a key ID with another trusted public key must not let a newly
+	// signed envelope reopen at the already committed sequence.
+	replacedKey := Trust{Target: target, Era: p.Era, Keys: map[string]ed25519.PublicKey{"old": newPublic}}
+	if _, err := Verify(sign(t, newPrivate, p), wasm, snapshot, replacedKey, committed); !errors.Is(err, ErrReplay) {
+		t.Fatalf("resigning the same payload at the committed sequence: %v", err)
 	}
 
 	for _, tc := range []struct {
