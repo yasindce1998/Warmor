@@ -18,6 +18,16 @@
 #define ACTION_ALLOW 0
 #define ACTION_DENY  1
 
+// Keep this return as a separate constant in the BPF instructions. Clang
+// can otherwise negate the decision bit to produce 0/-EPERM, losing the
+// required LSM return bounds on some kernel verifiers.
+static __always_inline int lsm_deny_errno(void)
+{
+	int deny = -1; // -EPERM
+	barrier_var(deny);
+	return deny;
+}
+
 #define POLICY_MAP_MAX_ENTRIES 65536
 // Default ring size; userspace can resize it before load (--lsm-ringbuf-size).
 #define LSM_RINGBUF_SIZE (4 * 1024 * 1024)

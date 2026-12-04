@@ -81,7 +81,7 @@ int BPF_PROG(lsm_connect_check, struct socket *sock, struct sockaddr *address, i
 
 			// An audit-flagged deny is a would-be denial: log it, never block.
 			if (blocked)
-				return -1; // -EPERM
+				return lsm_deny_errno();
 			return 0;
 		}
 
