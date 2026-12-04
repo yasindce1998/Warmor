@@ -19,6 +19,9 @@ func (c *Controller) EnableReceipts(cfg nodereceipt.Config, posture nodereceipt.
 	if c.receipts != nil {
 		return fmt.Errorf("receipts already enabled")
 	}
+	if c.signing != nil && posture != signedReceiptPosture {
+		return fmt.Errorf("signed controller publications require node-wide audit receipts")
+	}
 	cfg.Desired = c.publishedManifest
 	s, err := nodereceipt.NewServer(cfg)
 	if err != nil {
@@ -47,8 +50,22 @@ func (c *Controller) publishedManifest(ctx context.Context) (nodereceipt.Manifes
 	if cm == nil {
 		return m, fmt.Errorf("no desired publication")
 	}
+	if c.signing != nil {
+		v, err := c.verifySignedPublication(cm)
+		if err != nil {
+			return m, err
+		}
+		m = nodereceipt.ManifestForPublication(v)
+		return m, m.Validate()
+	}
+	if _, err := c.authenticatedPublication(cm); err != nil {
+		return m, err
+	}
 	if err := json.Unmarshal([]byte(cm.Data[nodereceipt.ManifestDataKey]), &m); err != nil {
 		return m, err
+	}
+	if m.Version != nodereceipt.ManifestVersionLegacy {
+		return m, fmt.Errorf("unsigned controller requires a legacy receipt manifest")
 	}
 	if err := m.Validate(); err != nil {
 		return m, err

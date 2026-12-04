@@ -101,6 +101,9 @@ func main() {
 	}
 
 	if *validatePolicy != "" {
+		if controllerPublicationConfigured() {
+			daemonFatal("--validate-policy does not validate signed controller publications")
+		}
 		if *supervisedPolicyHost || *policyHostPath != "" || *policyHostSHA256 != "" || *policyDeclarationDigests != "" || *policyHostLoadTimeout != 5*time.Second {
 			daemonFatal("--validate-policy uses the legacy in-process validator; do not combine with supervised backend flags")
 		}
@@ -122,6 +125,16 @@ func main() {
 // runDaemon runs the enforcer until a shutdown signal arrives or stop is
 // closed (the Windows service manager's stop request).
 func runDaemon(stop <-chan struct{}) {
+	if err := validateControllerPublicationFlags(); err != nil {
+		daemonFatal(err)
+	}
+	if *controllerEnroll != 0 {
+		if err := enrollControllerPublication(); err != nil {
+			daemonFatal(err)
+		}
+		log.Print("Signed controller checkpoint enrolled")
+		return
+	}
 	if err := checkSignedBackendCombination(*signedAssignments, *atomicGenerations, *supervisedPolicyHost); err != nil {
 		daemonFatal(err)
 	}
@@ -327,7 +340,7 @@ func runDaemon(stop <-chan struct{}) {
 
 	// Bootstrap server-managed deployments: seed the policy path from the
 	// fallback if nothing is there yet (see seedPolicyFile).
-	if signedManager == nil {
+	if signedManager == nil && !controllerPublicationConfigured() {
 		if err := seedPolicyFile(*policyPath, *policyFallback, pub != nil); err != nil {
 			daemonFatalf("❌ %v", err)
 		}
@@ -366,7 +379,14 @@ func runDaemon(stop <-chan struct{}) {
 	}
 	var enf *enforcer.Enforcer
 	var restored assignment.Deployment
-	if signedManager == nil {
+	var controllerPublication *controllerPublicationManager
+	if controllerPublicationConfigured() {
+		controllerPublication, err = openControllerPublication()
+		if err == nil {
+			defer controllerPublication.close()
+			enf, err = controllerPublication.initialize(ctx, enforcerOpts)
+		}
+	} else if signedManager == nil {
 		enf, err = enforcer.New(ctx, *policyPath, enforcerOpts)
 	} else if *assignmentBootstrap != "" || *assignmentRecovery != "" {
 		bundlePath := *assignmentBootstrap
@@ -465,7 +485,9 @@ func runDaemon(stop <-chan struct{}) {
 
 	// Start enforcer
 	start := enf.Start
-	if signedManager != nil {
+	if controllerPublication != nil {
+		start = func() error { return controllerPublication.start(enf) }
+	} else if signedManager != nil {
 		start = func() error {
 			return agentstore.WithConfigurationLock(signedManager.configPath+".lock", func() error {
 				if _, _, err := signedManager.restore(); err != nil {
@@ -480,7 +502,7 @@ func runDaemon(stop <-chan struct{}) {
 	}
 	// The Windows SCM waits for this before reporting the service as Running.
 	signalServiceReady()
-	receiptClient, err := newNodeReceiptClient(enf)
+	receiptClient, err := newNodeReceiptClient(enf, controllerPublication)
 	if err != nil {
 		daemonFatalf("Node receipts: %v", err)
 	}
@@ -496,7 +518,12 @@ func runDaemon(stop <-chan struct{}) {
 
 	// Fleet mode owns activation; do not run a second competing file writer.
 	stopWatcher := func() {}
-	if policyClient == nil {
+	var controllerPublicationErr <-chan error
+	if controllerPublication != nil {
+		var controllerWatchStop func()
+		controllerPublicationErr, controllerWatchStop = controllerPublication.watch(ctx, enf)
+		defer controllerWatchStop()
+	} else if policyClient == nil {
 		stopWatcher = watchPolicyActivation(*policyPath, enf.ReloadPolicy, policyWatchInterval)
 	}
 	defer stopWatcher()
@@ -516,10 +543,17 @@ func runDaemon(stop <-chan struct{}) {
 
 	for {
 		select {
+		case err := <-controllerPublicationErr:
+			_ = enf.Close()
+			daemonFatalf("Signed controller publication requires restart or operator recovery: %v", err)
 		case sig := <-sigChan:
 			if isReloadSignal(sig) {
 				if signedManager != nil {
 					log.Print("signed assignment mode refuses out-of-band reload; deploy fresh signed intent")
+					continue
+				}
+				if controllerPublication != nil {
+					log.Print("signed controller mode refuses out-of-band reload; publish signed intent")
 					continue
 				}
 				log.Println("")

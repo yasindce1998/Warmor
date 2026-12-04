@@ -40,6 +40,13 @@ func (e *Enforcer) ActiveReceipt() (nodereceipt.Activation, error) {
 	if e.signedAssignment {
 		return nodereceipt.Activation{}, fmt.Errorf("controller receipts are unsupported in signed fleet assignment mode")
 	}
+	if e.controllerMode {
+		return nodereceipt.Activation{}, fmt.Errorf("signed controller mode requires a signed receipt")
+	}
+	return e.activeReceiptLocked()
+}
+
+func (e *Enforcer) activeReceiptLocked() (nodereceipt.Activation, error) {
 	if e.closed || e.activation.Digest == "" {
 		return nodereceipt.Activation{}, fmt.Errorf("no acknowledged activation")
 	}

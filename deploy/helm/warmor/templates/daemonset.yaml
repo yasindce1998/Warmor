@@ -1,4 +1,5 @@
 {{- include "warmor.validate" . }}
+{{- $signed := .Values.controller.signedPublication }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -86,8 +87,21 @@ spec:
             - {{ printf "--receipt-controller=https://%s-controller-receipts.%s.svc:9443" (include "warmor.fullname" .) .Release.Namespace | quote }}
             - "--receipt-token-file=/var/run/warmor-receipts/token"
             - "--receipt-ca=/etc/warmor-receipt-ca/ca.crt"
+            {{- if not $signed.enabled }}
             - "--receipt-manifest=/etc/warmor/policy.d/activation-manifest.json"
             {{- end }}
+            {{- end }}
+            {{- if $signed.enabled }}
+            - "--controller-publication-dir=/etc/warmor/policy.d"
+            - "--controller-publication-trust=/var/lib/warmor-publication/trust.json"
+            - "--controller-publication-state=/var/lib/warmor-publication/state"
+            - {{ printf "--controller-publication-installation=%s" $signed.installationID | quote }}
+            - {{ printf "--controller-publication-namespace=%s" .Release.Namespace | quote }}
+            - {{ printf "--controller-publication-name=%s" (include "warmor.effectivePolicyName" .) | quote }}
+            {{- if not .Values.controller.watchAllNamespaces }}
+            - {{ printf "--controller-publication-watch-namespace=%s" .Release.Namespace | quote }}
+            {{- end }}
+            {{- else }}
             - "-policy"
             {{- if .Values.controller.enabled }}
             # Controller mode: the effective policy the controller
@@ -96,6 +110,7 @@ spec:
             - "/etc/warmor/policy.d/policy.wasm"
             {{- else }}
             - "/etc/warmor/policy.wasm"
+            {{- end }}
             {{- end }}
             - "-metrics-port"
             - {{ .Values.daemon.metricsPort | quote }}
@@ -167,6 +182,10 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if $signed.enabled }}
+            - name: signed-state
+              mountPath: /var/lib/warmor-publication
+            {{- end }}
             {{- if .Values.controller.nodeReceipts.enabled }}
             - name: receipt-token
               mountPath: /var/run/warmor-receipts
@@ -195,6 +214,12 @@ spec:
               mountPath: {{ .Values.hostPaths.cgroupMount | quote }}
               readOnly: true
       volumes:
+        {{- if $signed.enabled }}
+        - name: signed-state
+          hostPath:
+            path: {{ $signed.daemonHostPath | quote }}
+            type: Directory
+        {{- end }}
         {{- if .Values.controller.nodeReceipts.enabled }}
         - name: receipt-token
           projected:
@@ -213,12 +238,15 @@ spec:
         # seconds and the agents pick it up on their next start.
         - name: effective-policy
           configMap:
-            name: {{ include "warmor.fullname" . }}-effective-policy
+            name: {{ include "warmor.effectivePolicyName" . }}
             optional: true
             items:
               - key: policy.wasm
                 path: policy.wasm
-              {{- if .Values.controller.nodeReceipts.enabled }}
+              {{- if $signed.enabled }}
+              - key: signed-publication.json
+                path: signed-publication.json
+              {{- else if .Values.controller.nodeReceipts.enabled }}
               - key: activation-manifest.json
                 path: activation-manifest.json
               {{- end }}

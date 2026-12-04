@@ -5,6 +5,9 @@ import "fmt"
 // Ready reports a local active policy/capture posture, not controller desired
 // generation acknowledgment or a gate on scheduling other workloads.
 func (e *Enforcer) Ready() error {
+	if e.controllerFault.Load() {
+		return fmt.Errorf("signed controller activation requires restart and recovery")
+	}
 	if !e.processing.Load() {
 		return fmt.Errorf("event loop is not running")
 	}

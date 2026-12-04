@@ -12,6 +12,11 @@ import (
 
 const ManifestDataKey = "activation-manifest.json"
 
+const (
+	ManifestVersionLegacy = 1
+	ManifestVersionSigned = 2
+)
+
 // Posture describes actual local mode, not a promise that every operation is
 // blocked. DefaultDenyRequested does not assert policy eligibility or coverage.
 type Posture struct {
@@ -44,6 +49,9 @@ type Manifest struct {
 	ABI              uint32   `json:"abi"`
 	Posture          Posture  `json:"posture"`
 	Sources          []Source `json:"sources"`
+	// SignedPublicationID identifies the exact verified signed envelope. It is
+	// mandatory in signed manifests and absent from the legacy wire format.
+	SignedPublicationID string `json:"signedPublicationID,omitempty"`
 }
 
 func Digest(data []byte) string {
@@ -61,7 +69,19 @@ func (m Manifest) Validate() error {
 		b, err := hex.DecodeString(s)
 		return err == nil && len(b) == 32 && hex.EncodeToString(b) == s
 	}
-	if m.Version != 1 || !validDigest(m.PublicationEpoch) || m.Revision == "" || m.Compiler == "" || m.ArtifactCompiler == "" || (m.DefaultAction != "allow" && m.DefaultAction != "deny" && m.DefaultAction != "log") || !validDigest(m.Digest) || !validDigest(m.SnapshotDigest) || len(m.Sources) == 0 || m.ABI == 0 {
+	switch m.Version {
+	case ManifestVersionLegacy:
+		if m.SignedPublicationID != "" {
+			return fmt.Errorf("legacy manifest cannot include a signed publication identity")
+		}
+	case ManifestVersionSigned:
+		if !validDigest(m.SignedPublicationID) || m.Sources == nil {
+			return fmt.Errorf("signed manifest requires an exact publication identity")
+		}
+	default:
+		return fmt.Errorf("unsupported receipt manifest version")
+	}
+	if !validDigest(m.PublicationEpoch) || m.Revision == "" || m.Compiler == "" || m.ArtifactCompiler == "" || (m.DefaultAction != "allow" && m.DefaultAction != "deny" && m.DefaultAction != "log") || !validDigest(m.Digest) || !validDigest(m.SnapshotDigest) || (m.Version == ManifestVersionLegacy && len(m.Sources) == 0) || m.ABI == 0 {
 		return fmt.Errorf("no eligible desired manifest")
 	}
 	seen := map[string]bool{}
@@ -94,6 +114,14 @@ type Activation struct {
 	DefaultAction    string    `json:"defaultAction"`
 	Posture          Posture   `json:"posture"`
 	ActivatedAt      time.Time `json:"activatedAt"`
+	// In signed mode this comes from the same successful commit that selected
+	// this evaluator, never from a challenge or a later projection read.
+	SignedPublicationID string `json:"signedPublicationID,omitempty"`
+}
+
+func (a Activation) matches(m Manifest) bool {
+	return a.Digest == m.Digest && a.ABI == m.ABI && a.ArtifactCompiler == m.ArtifactCompiler &&
+		a.DefaultAction == m.DefaultAction && a.Posture == m.Posture && a.SignedPublicationID == m.SignedPublicationID
 }
 
 type Receipt struct {

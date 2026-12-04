@@ -1,4 +1,5 @@
 {{- if .Values.controller.enabled }}
+{{- $signed := .Values.controller.signedPublication }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -128,7 +129,7 @@ spec:
               value: /var/lib/warmor-controller/cache/cargo-home
           args:
             - "--configmap-name"
-            - "{{ include "warmor.fullname" . }}-effective-policy"
+            - {{ include "warmor.effectivePolicyName" . | quote }}
             - "--configmap-namespace"
             - {{ .Release.Namespace | quote }}
             {{- if .Values.controller.watchAllNamespaces }}
@@ -138,6 +139,13 @@ spec:
             - {{ .Values.controller.resyncPeriod | quote }}
             - "--metrics-address"
             - ":9091"
+            {{- if $signed.enabled }}
+            - {{ printf "--publication-installation=%s" $signed.installationID | quote }}
+            - {{ printf "--publication-key-id=%s" $signed.keyID | quote }}
+            - "--publication-trust=/var/lib/warmor-publication/trust.json"
+            - "--publication-ledger=/var/lib/warmor-publication/ledger"
+            - "--publication-private-key=/etc/warmor-signing/private-key.pem"
+            {{- end }}
             {{- if .Values.controller.nodeReceipts.enabled }}
             - "--node-receipts"
             - "--receipts-tls-cert=/etc/warmor-receipts/tls.crt"
@@ -186,6 +194,13 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if $signed.enabled }}
+            - name: signed-ledger
+              mountPath: /var/lib/warmor-publication
+            - name: signing-key
+              mountPath: /etc/warmor-signing
+              readOnly: true
+            {{- end }}
             {{- if .Values.controller.nodeReceipts.enabled }}
             - name: receipt-tls
               mountPath: /etc/warmor-receipts
@@ -196,6 +211,19 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- if $signed.enabled }}
+        - name: signed-ledger
+          hostPath:
+            path: {{ $signed.controllerHostPath | quote }}
+            type: Directory
+        - name: signing-key
+          secret:
+            secretName: {{ $signed.signingSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: private-key.pem
+                path: private-key.pem
+        {{- end }}
         {{- if .Values.controller.nodeReceipts.enabled }}
         - name: receipt-tls
           secret:
@@ -208,5 +236,9 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
       nodeSelector:
-        {{- toYaml .Values.nodeSelector | nindent 8 }}
+        {{- $nodeSelector := deepCopy .Values.nodeSelector }}
+        {{- if $signed.enabled }}
+        {{- $_ := set $nodeSelector "kubernetes.io/hostname" $signed.controllerNode }}
+        {{- end }}
+        {{- toYaml $nodeSelector | nindent 8 }}
 {{- end }}

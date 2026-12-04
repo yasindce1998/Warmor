@@ -1,7 +1,6 @@
 # Controller publication trust and recovery design
 
-**Proposed.** The controller still serves unsigned policy through a mutable
-ConfigMap. The qualified same-cluster [SQLite restore](authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
+**Default mode remains unsigned.** The qualified same-cluster [SQLite restore](authenticated-node-receipts.md#local-k3s-sqlite-recovery-2026-12-03)
 preserves that publication's epoch. Pod-bound receipts authenticate self-reports;
 they do not authorize publications. This design leaves all selectors `Pending`.
 
@@ -113,3 +112,157 @@ and datastore recovery before changing the replica strategy.
   the configured signing mode.
 - Keep signed fleet assignments and workload selector isolation on their own
   acceptance paths; a node-wide controller signature establishes neither.
+
+### Local K3s daemon audit drill
+
+At `d72e9ba0df4367207745c0876e7e15bf4db6247d`, both disposable Ubuntu
+24.04.5 AMD64/BPF LSM nodes on K3s `v1.35.1+k3s1` ran the same standalone
+daemon (SHA-256 `eebbd786143532a2ccf0c98b6e3fc81a7928169393836aea4a17de0cfccdbbd4`).
+Both enrolled, reached Ready, rejected changed WASM, committed a new signer
+over identical bytes, rejected the lower sequence, and recovered sequence 2
+after Pod replacement while the old signer was still projected. Removing all
+keys withdrew readiness on both nodes. The namespace and lab host state were
+removed. Log SHA-256: `ba49d57a722b31951e694b3dfda9c09c161372cc8b03bc8b01ea5798e72308a9`.
+This drill used a fixture signer and checked readiness and local checkpoints;
+it did not exercise controller signing, authenticated receipt transport, crash
+or power-loss durability, or independent workload isolation outcomes.
+
+### Local K3s signed controller and receipts drill
+
+At `c4b06776cd0798745dbb478f2c64444c3d062855`, the experimental Helm profile
+ran one pinned controller and one daemon per node on the same two-node K3s
+stack. The controller (SHA-256
+`87a8143af122cd2fa98086f6654e4c28470b1d8c44b3d01acab0dd74c601a4f8`) and
+daemons (SHA-256
+`6fb481efa7f315c6b4e1955915b1ee1c93d37218b76251fbcb56f669d0c9c6d9`)
+were built from a clean checkout and run in local lab images. The drill
+kept NetworkPolicy, verified TLS and pod-bound TokenReview enabled.
+
+The policy reached `Active` with two fresh exact signed activation receipts.
+With overlapping trust, rotation advanced sequence 2 to 3 and changed the
+envelope ID and epoch while retaining the same WASM digest. The controller
+regained quorum after the previous receipt lifetime, then regained it again
+after retiring the old key and restarting the controller on its existing
+ledger. An explicit `{}` selector stayed `Pending` with no applied-node count.
+The release, namespace, CRD and host checkpoint directories were removed.
+Log SHA-256: `64cd4e0c01bb4ec9697c90960f005cec44474688666d773e9581647ff7214dae`.
+
+This was a clean enrollment and orderly restart on one stack. It leaves
+crash-gap recovery, power loss, writer handover and independent
+selected/unrelated Pod outcomes open.
+
+### Local K3s unsigned-to-signed migration
+
+On the same two nodes with the same `c4b0677` images and CRD, the unsigned
+receipt-enabled release reached `Active` with two fresh receipts. A Helm
+upgrade switched the controller to a separate signed ConfigMap with a new UID
+and epoch, built from the current validated policy at its original UID and
+generation. The legacy ConfigMap stayed unchanged. The `OnDelete` DaemonSet
+strategy let the drill replace the daemons one at a time after signed
+publication succeeded.
+
+The existing worker's replacement daemon had no signed checkpoint and refused
+startup. While it was unready, the policy was `Published` with one applied
+node. Explicit worker enrollment used the sequence from the operator's host
+writer ledger. After replacing that Pod, the policy regained `Active` with two
+fresh receipts measured after enrollment; both daemon checkpoints matched the
+exact writer reservation. Cleanup of the release, namespace, CRD and host
+checkpoints was verified. Log SHA-256:
+`620569a1db17f1968b945ddee15d264bd2501f3d72e11adda625ede13a0c7349`.
+
+This covered an existing worker's first signed enrollment during a controlled
+audit migration. It leaves new Kubernetes node admission, concurrent policy
+changes during enrollment, and released-binary upgrades open.
+
+### Local K3s signed ConfigMap rollback
+
+A separate drill reused the exact `c4b0677` controller and daemon images on
+that stack. A node-wide audit edit advanced the policy generation and the
+signed sequence from 2 to 3. After the ConfigMap was replaced with the signed
+sequence-2 bytes, the replacement controller and both daemons rejected the
+lower sequence. After the old receipts expired, the policy reported
+`SnapshotUnavailable` with no applied-node count, and the separate writer
+ledger and both daemon checkpoints still matched the exact sequence-3 ID.
+
+Restoring the saved sequence-3 envelope, WASM and journal recovered `Active`
+with two fresh exact receipts, measured after restoration. The ConfigMap
+content and all three checkpoints still matched the saved sequence-3
+publication. The release, namespace, CRD and host checkpoint directories were
+removed. Log SHA-256:
+`03f301929fa4c10717eee2237c0d3e7b74ea35733fb936a90f3ea5359a67f6de`.
+This recovery used the saved exact current bytes with the desired policy still
+at generation 2. It does not recover a missing candidate from the ledger alone.
+
+### Local K3s signed SQLite rollback
+
+Another drill used the same `c4b0677` images and independent host checkpoints.
+It saved and integrity-checked the complete SQLite database directory and
+stored the matching server token separately from the live database. After a
+post-backup marker write and fresh quorum at sequence 3, it restored the
+backup on the same host with a 35-second API outage (receipt maximum age:
+30 seconds). The marker disappeared, the policy returned to generation 1
+with its original UID, and the ConfigMap returned to the exact sequence-2
+envelope, WASM and journal under the original ConfigMap UID.
+
+The replacement writer and both daemons rejected sequence 2. The policy
+reported `SnapshotUnavailable` without applied nodes or an expiry, and all
+three host checkpoints retained the exact sequence-3 ID. With the writer
+stopped, the drill reapplied the post-backup policy edit to recover generation
+2 and replaced the ConfigMap with the saved sequence-3 bytes. After restarting
+the writer, two fresh receipts restored `Active` without advancing the sequence
+or changing the ID or epoch. The release, namespace, CRD, host checkpoints and
+temporary SQLite copies were removed. Log SHA-256:
+`8bc6cbd82c395fd44d20d3d061b6d356375299b164d892df7b9a212f4e02ce2f`.
+
+This qualifies manual exact-publication recovery on the same SQLite host with
+the newer desired input and bytes available. It does not qualify automatic
+recovery, key or trust rollback, server replacement, or other datastores.
+
+### Reservation interruption before the API write
+
+A Linux regression runs the writer in a separate process with the real
+on-disk ledger and a fake Kubernetes API. The writer exits without cleanup
+after the durable commit but before the ConfigMap write. A replacement
+controller reopens the ledger and verifies the reserved envelope and WASM,
+then refuses publication and receipt solicitation while the API still holds
+the old ConfigMap. This covers refusal after writer process loss at that
+boundary. Neither the API nor the ledger has the reserved journal in this
+case, so the regression does not restore the publication or qualify recovery
+after power loss.
+
+## Experimental Linux audit deployment
+
+Enable `controller.signedPublication` only with compatible daemon and
+controller images. The chart uses `<fullname>-signed-policy`, separate from
+the legacy ConfigMap. Bootstrap from the current validated policy resources
+and image default. An existing file at the signed ConfigMap name must be an
+exact verified ledger reservation; an unsigned journal is never imported.
+Before changing an existing installation, resolve invalid CR edits whose old
+unsigned accepted generations must be retained.
+
+Provision dedicated host directories outside the Kubernetes datastore restore
+domain. On the pinned controller host, provide `trust.json` and an empty mode
+0700 `ledger/`, accessible to UID 1000. On every daemon host, provide its own
+`trust.json` and mode 0700 `state/`. Trust must name the independently chosen
+installation, era, key IDs and exact ConfigMap namespace/name and watch scope
+(use an empty watch namespace for cluster-wide mode). Run controller enrollment
+as UID 1000 using `--publication-enroll=N`, `--publication-{installation,trust,ledger}`
+and the exact ConfigMap and watch arguments. Enroll each daemon separately with
+its `--controller-publication-enroll=N` and corresponding target and trust flags.
+Use operator-established sequence minima, not values read from a projection.
+Provision an Ed25519 PKCS#8 PEM as `private-key.pem` in the controller-only Secret.
+
+The controller reserves the exact verified envelope and WASM in its ledger
+before sending the ConfigMap write. The next reconcile and the receipt server
+require the ConfigMap to contain that exact publication, including the journal
+whose digest is signed in the envelope. The ledger does not store the journal.
+If a write is lost or ambiguous and the ConfigMap does not contain the exact
+reservation, this version stops publishing and soliciting receipts.
+It does not automatically reissue a signed publication, delete the ledger, or
+accept a restored lower sequence. Operator recovery from this mismatch, host
+loss, and authorized era changes still require a qualified recovery protocol.
+Keep one `Recreate` writer pinned to its ledger host. For key rotation, stage
+overlapping public trust first, replace the writer with the new key, confirm
+fresh receipts, then retire the old key. Controller signer and trust inputs are
+read at startup; daemon trust file updates use the stable lock documented in
+the [publication package](../../internal/crypto/publication/README.md).
