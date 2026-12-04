@@ -40,9 +40,11 @@ substituted snapshot re-signed. Likewise, artifact cache reuse must be verified
 against authenticated metadata or the controller must rebuild from validated
 sources. A failed verification cannot switch back to unsigned acceptance.
 
-The daemon reads the complete projected publication from one pinned generation
-directory, imposing byte limits before decode and checking the digest of the
-same WASM bytes passed to activation. Verification happens before evaluator or
+The daemon reads the signed envelope and WASM from one pinned projection
+generation directory. The accepted-source journal stays controller-side; its
+digest and source summary are authenticated in the envelope. The reader imposes
+byte limits before decode and checks the digest of the same WASM bytes passed
+to activation. Verification happens before evaluator or
 kernel changes, for both startup and reload. A rejected update retains the
 last committed policy; startup without an admissible publication or trusted
 local last-known-good state is unready. A watcher retry must not advance any
