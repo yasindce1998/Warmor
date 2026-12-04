@@ -17,6 +17,15 @@ import (
 )
 
 func TestControllerPublicationManagerRotationAndRevocation(t *testing.T) {
+	testControllerPublicationManager(t, false)
+}
+
+func TestControllerPublicationManagerStartupHonorsEnrollmentFloor(t *testing.T) {
+	testControllerPublicationManager(t, true)
+}
+
+func testControllerPublicationManager(t *testing.T, coldStart bool) {
+	t.Helper()
 	oldKey, oldPrivate, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +55,11 @@ func TestControllerPublicationManagerRotationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := publication.EnrollCheckpointStore(state, trust, 1)
+	minimum := uint64(1)
+	if coldStart {
+		minimum = 2
+	}
+	store, err := publication.EnrollCheckpointStore(state, trust, minimum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +101,28 @@ func TestControllerPublicationManagerRotationAndRevocation(t *testing.T) {
 	publish("first", 1, "old", oldPrivate)
 	ctx := context.Background()
 	opts := &enforcer.Options{Platform: &signedTestPlatform{}, MetricsBindAddress: "127.0.0.1", MetricsPort: -1, AuditMode: true}
+	if coldStart {
+		e, err := manager.initialize(ctx, opts)
+		if e != nil {
+			_ = e.Close()
+		}
+		if !errors.Is(err, publication.ErrReplay) || e != nil {
+			t.Fatalf("cold startup accepted a valid signature below the enrolled floor: %v", err)
+		}
+		if floor, err := store.InstallTrust(trust); err != nil || floor.Sequence != minimum || floor.ID != "" {
+			t.Fatalf("replayed projection changed the enrollment checkpoint: %+v (%v)", floor, err)
+		}
+		id := publish("current", minimum, "old", oldPrivate)
+		e, err = manager.initialize(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		if v, err := store.Recover(trust); err != nil || v.Checkpoint().ID != id {
+			t.Fatalf("cold startup did not commit the exact admissible projection: %v", err)
+		}
+		return
+	}
 	e, err := manager.initialize(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
