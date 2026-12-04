@@ -54,8 +54,10 @@ Local qualification is called out separately from hosted evidence.
   exact-publication receipts after an orderly controller restart. The
   [signed ConfigMap rollback drill](design/controller-publication-trust.md#local-k3s-signed-configmap-rollback)
   rejected stale bytes after writer replacement and restored fresh quorum from
-  the saved exact current publication. Datastore rollback, crash/power-loss
-  continuity, and handover fencing remain open.
+  the saved exact current publication. The [same-host signed SQLite drill](design/controller-publication-trust.md#local-k3s-signed-sqlite-rollback)
+  also rejected the restored stale publication and required manual recovery of
+  the newer desired input and exact bytes before fresh quorum. Recovery without
+  those bytes, crash/power-loss continuity, and handover fencing remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

@@ -170,6 +170,31 @@ removed. Log SHA-256:
 This recovery used the saved exact current bytes with the desired policy still
 at generation 2. It does not recover a missing candidate from the ledger alone.
 
+### Local K3s signed SQLite rollback
+
+Another drill used the same `c4b0677` images and independent host checkpoints.
+It saved and integrity-checked the complete SQLite database directory and
+stored the matching server token separately from the live database. After a
+post-backup marker write and fresh quorum at sequence 3, it restored the
+backup on the same host with a 35-second API outage (receipt maximum age:
+30 seconds). The marker disappeared, the policy returned to generation 1
+with its original UID, and the ConfigMap returned to the exact sequence-2
+envelope, WASM and journal under the original ConfigMap UID.
+
+The replacement writer and both daemons rejected sequence 2. The policy
+reported `SnapshotUnavailable` without applied nodes or an expiry, and all
+three host checkpoints retained the exact sequence-3 ID. With the writer
+stopped, the drill reapplied the post-backup policy edit to recover generation
+2 and replaced the ConfigMap with the saved sequence-3 bytes. After restarting
+the writer, two fresh receipts restored `Active` without advancing the sequence
+or changing the ID or epoch. The release, namespace, CRD, host checkpoints and
+temporary SQLite copies were removed. Log SHA-256:
+`8bc6cbd82c395fd44d20d3d061b6d356375299b164d892df7b9a212f4e02ce2f`.
+
+This qualifies manual exact-publication recovery on the same SQLite host with
+the newer desired input and bytes available. It does not qualify automatic
+recovery, key or trust rollback, server replacement, or other datastores.
+
 ### Reservation interruption before the API write
 
 A Linux regression uses the real on-disk ledger and a fake Kubernetes API.
