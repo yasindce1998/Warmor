@@ -191,6 +191,21 @@ prove cgroup ownership separately before opting in on this stack. Do not
 give the daemon access to the full containerd socket to qualify this path;
 that endpoint also exposes mutating RPCs.
 
+On this pinned stack, [containerd's CRI create path](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/container_create.go#L847-L851)
+uses the sandbox's configured cgroup parent, when present, to generate an OCI
+path for the full container ID. For a systemd slice, its
+[path helper](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/helpers.go#L439-L447)
+uses `slice:cri-containerd:ID`. The matching runc `1.4.0` source
+[passes the init PID to the cgroup manager before releasing the child](https://github.com/opencontainers/runc/blob/8bd78a9977e604c4d5f67a7415d7b8b8c109cdc4/libcontainer/process_linux.go#L759-L777),
+and its [systemd cgroup manager](https://github.com/opencontainers/runc/blob/8bd78a9977e604c4d5f67a7415d7b8b8c109cdc4/vendor/github.com/opencontainers/cgroups/systemd/v2.go#L294-L329)
+sets `Delegate=true` for scopes. This explains how normal startup places a
+task. It does not establish who can write membership or create and use child
+cgroups on the live installation. Qualification must inspect effective
+delegation and write authority, including OCI hooks and privileged or shared
+workloads, and reject unsupported profiles. A scope name is not an ownership
+credential, and `Delegate=true` alone does not say which principals have
+effective access to the cgroup files.
+
 Test event-time capture separately from action commit. The event must carry
 the token read from its actual cgroup. A delayed evaluator must also lose the
 ability to commit after that token or its selected generation has been retired.
