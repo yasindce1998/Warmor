@@ -100,6 +100,20 @@ only the committed publication is acceptance history. Qualify abrupt writer
 loss, delayed requests, process pause past lease expiry, duplicate candidates,
 and datastore recovery before changing the replica strategy.
 
+### Local K3s writer exclusion on one host
+
+With the `c4b0677` images and the original signed writer running, a separate
+controller Pod with the same binary, service account, and host ledger mount
+started on the pinned host. It exited with a checkpoint directory lock error.
+The ConfigMap stayed unchanged during the attempt and the original writer
+kept its Pod UID. That writer then advanced sequence 2 to 3 for a new audit
+edit and regained two fresh receipts. The fixture and its host state were
+removed. Log SHA-256:
+`75caefe0ed4e65d30ecf6b6b42b68e940fbcb5af26b4e6538737cdc833b2a451`.
+
+This exercises local exclusion on one shared ledger. Cross-host handover,
+stale in-flight requests and datastore rollback across a handover remain open.
+
 ## Acceptance evidence
 
 - Unit and fake-API tests: cross-installation replay, digest/metadata mutation,
@@ -229,6 +243,33 @@ the old ConfigMap. This covers refusal after writer process loss at that
 boundary. Neither the API nor the ledger has the reserved journal in this
 case, so the regression does not restore the publication or qualify recovery
 after power loss.
+
+### Proposed recovery for a reservation missing from the API
+
+Keep the controller stopped when repairing a mismatch. For new reservations,
+the writer needs one atomic local record containing the exact accepted-source
+journal alongside the existing envelope, WASM, replay floor and trust mark.
+The journal must pass the same size, signed digest and source-summary checks
+as a normal publication. Do not store or project the journal on daemon nodes.
+Older reservations without a journal need an independently saved copy whose
+exact bytes verify against the existing reservation. A rebuilt or inferred
+journal is not recovery evidence.
+
+An explicit operator repair should hold the same writer ledger lock, verify
+current trust and the full reserved publication, and restore only that exact
+publication. It should require the expected UID and resource version for a
+replacement, or create only if absent with explicit operator approval. Read
+back and verify the reservation after a successful or ambiguous response.
+If a competing write changes the precondition, stop and inspect the new
+object. Do not re-sign, advance sequence, lower the floor, or refresh a stale
+write precondition during repair. Reconcile the approved desired CR state
+before requesting fresh receipts. An unavailable journal or ledger still
+requires a separately authorized recovery procedure.
+
+This path is not implemented. Qualify process loss before and after the API
+write, an ambiguous reply, changed UID/resource version, a missing or corrupt
+journal, and receipt expiry before enabling it. This repairs one reservation;
+it does not provide cross-host writer fencing or recover an authorized new era.
 
 ## Experimental Linux audit deployment
 
