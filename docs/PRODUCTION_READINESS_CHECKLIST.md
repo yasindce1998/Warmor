@@ -3,7 +3,7 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is current through `main` at `573114c` (checked 2026-12-03).
+Merged status below is current through `main` at `15d2250` (checked 2026-12-07).
 Local qualification is called out separately from hosted evidence.
 
 ## Gate 1: standalone Linux enforcement — partial
@@ -47,6 +47,11 @@ Local qualification is called out separately from hosted evidence.
 - [x] Compare the [exec event cgroup ID with the host cgroup v2 inode](design/node-workload-coordinator.md#check-cgroup-id-mapping-on-a-real-node)
   for nonroot pods on both nodes. This does not prove runtime ownership or
   event-time lifetime.
+- [x] Exercise [event-time cgroup tokens](design/node-workload-coordinator.md#probe-event-time-cgroup-tokens-on-a-real-kernel)
+  through rotation, revocation, rebinding and deletion on both nodes. The
+  merged probe is test-only; no daemon loads it.
+- [x] Merge the [signed publication design](https://github.com/yasindce1998/Warmor/pull/96).
+  The opt-in implementation and its qualification are tracked separately below.
 - [ ] Qualify signed controller publication recovery and writer handover. Draft
   [PR #97](https://github.com/yasindce1998/Warmor/pull/97) has
   [local two-node audit evidence](design/controller-publication-trust.md#local-k3s-signed-controller-and-receipts-drill)
@@ -66,8 +71,10 @@ Local qualification is called out separately from hosted evidence.
   ledger and regained fresh quorum after receipt expiry. A
   [planned cross-host handover](design/controller-publication-trust.md#local-k3s-planned-writer-handover)
   rejected a stale write, transferred the exact ledger, and regained fresh
-  quorum before the destination advanced the publication. A
-  [released-binary upgrade](design/controller-publication-trust.md#local-k3s-upgrade-from-released-v042)
+  quorum before the destination advanced the publication. The
+  [opposite write order](design/controller-publication-trust.md#local-k3s-stale-operator-fence-update)
+  returned HTTP 409 to the operator and preserved the winning publication and
+  ledger. A [released-binary upgrade](design/controller-publication-trust.md#local-k3s-upgrade-from-released-v042)
   from published `v0.4.2` to local `d38cf84` reached fresh two-node quorum on
   both versions and preserved object identities; publication stayed unsigned.
   The [three-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-during-publication)
@@ -76,9 +83,11 @@ Local qualification is called out separately from hosted evidence.
   matching durable checkpoints. In the [signed rollback refusal drill](design/controller-publication-trust.md#local-k3s-signed-mode-binary-rollback-refusal),
   the released binaries failed to start with the signing flags retained;
   restoring the compatible images regained fresh quorum for the exact
-  publication. Version skew between signed-capable releases, recovery without
-  the exact bytes, power-loss continuity, and datastore rollback across
-  handover remain open.
+  publication. The [missing-ledger drill](design/controller-publication-trust.md#local-k3s-missing-writer-ledger-refusal)
+  verified startup refusal with an intact ConfigMap and fresh quorum after
+  restoring the exact ledger. Version skew between signed-capable releases,
+  recovery without the exact bytes, power-loss continuity, and datastore
+  rollback across handover remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
@@ -143,6 +152,11 @@ Local qualification is called out separately from hosted evidence.
   digests in the retained VM evidence. Local archive runs also passed on Linux
   6.1.188 and 6.18.53. The supervised Host gate uses a separate test-only build;
   packaged Host execution is still unverified.
+- [x] Verify the Debian `linux-libc-dev` pin in the native controller image gates.
+  Both AMD64 and ARM64 image smoke tests and fixable HIGH/CRITICAL vulnerability
+  scans passed in the [PR Release run at `625fee3`](https://github.com/yasindce1998/Warmor/actions/runs/47840425216).
+  The separate [LSM PR workflow](https://github.com/yasindce1998/Warmor/actions/runs/47840424923)
+  passed at that head. These are hosted PR checks, not tag qualification.
 - [ ] Validate the new publishing gates on an authorized release tag. The tag
   calls and publishers are intentionally skipped by PR validation.
 - [ ] Configure and verify protected branches and immutable release tags. GitHub

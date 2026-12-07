@@ -149,6 +149,11 @@ After the fence commits, writes based on the previous object version conflict;
 the old process must reject subsequent reads with the new identity. Stop on
 object deletion or identity mismatch. This fence orders cooperating writers;
 it does not revoke a Kubernetes credential or constrain a compromised writer.
+It also cannot cancel a receipt request that already checked the old assignment
+or make a separate WarmorPolicy status write conditional on the ConfigMap's
+resourceVersion. Confirming the old listener and process have exited is part of
+the transfer. A stored `Active` status still has an expiry and does not establish
+writer ownership.
 
 Read the source ledger under its lock after the old process exits and transfer
 the full record, including monotonic trust and any reservation consumed by a
@@ -194,9 +199,21 @@ This tested a stale API precondition and an orderly transfer with the complete
 source ledger. The local fake-API regression covers both write/fence orderings:
 a stale writer PUT after the fence changed, with an ahead reservation repaired
 by the destination, and a stale operator fence change after a winning writer
-PUT, which leaves the committed publication and ledger intact. The latter
-ordering has not been exercised on the real API. Datastore rollback across a
-handover, abrupt source host loss, and credential fencing remain open.
+PUT, which leaves the committed publication and ledger intact. Abrupt source
+host loss and credential fencing remain open.
+
+### Local K3s stale operator fence update
+
+In a separate two-node `d38cf84` run, the operator prepared a fence change
+using the current ConfigMap resourceVersion. The still-authorized writer then
+published a supported edit, advancing sequence 2 to 3 and reaching fresh
+`Active 2`. The real API returned HTTP 409 to the stale operator update. The
+writer assignment, ConfigMap UID, resourceVersion and full payload, and
+matching ledger floor and checksum stayed unchanged after the conflict. The
+fixture was removed. Passing log SHA-256:
+`f614f200aa9a2028217d90fba5007fffa35dc77a9926435894623a824815daf7`.
+Frozen harness SHA-256:
+`05623a69518a54b4850ba7243d02df7e17454227faee0bfb5f861bc8bc737725`.
 
 ## Acceptance evidence
 
@@ -476,6 +493,22 @@ receipts. Fixture cleanup was verified. Log SHA-256:
 This run exercised repair against the real API and fresh receipt recovery. The
 abrupt pre-write process exit and ambiguous write response are covered by the
 local fake-API regression. Neither establishes power-loss durability.
+
+### Local K3s missing writer ledger refusal
+
+In a two-node `d38cf84` run, the operator stopped the signing controller and
+moved its ledger record aside under the directory lock. The replacement writer
+refused startup despite the intact signed ConfigMap. The last quorum expired;
+the replacement did not recreate the ledger or change the ConfigMap.
+Restoring the exact ledger under lock and restarting the writer regained fresh
+`Active 2`. The ConfigMap UID, resourceVersion and payload, and both daemon
+checkpoint checksums stayed unchanged. Cleanup and NTP restoration were
+independently verified. This exercises startup refusal and recovery with the
+original ledger available; it does not qualify recovery from permanent loss.
+Passing log SHA-256:
+`bcb13cb0bf6c8ed3646852e232705cc3b0179dd8b8258739eb09a8b8d8596b05`.
+Frozen harness SHA-256:
+`57c9fb18c1653ecc5b87c86d9f1a3a85f2fca86d9b7eaf7e36b608bbf84b58a2`.
 
 ## Experimental Linux audit deployment
 
