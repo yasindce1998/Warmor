@@ -18,6 +18,7 @@ import (
 	"github.com/yasindce1998/warmor/internal/workload"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
@@ -380,8 +381,13 @@ func TestUnixRuntimeRetiresEvidenceAfterAutomaticReconnect(t *testing.T) {
 	}
 
 	// Restart the test-owned endpoint with identical inventory. Confirm that
-	// gRPC can reach it on the same ClientConn without exposing an RPC error.
+	// gRPC can reach it on the same ClientConn. Wait for the client to observe
+	// the shutdown before making an RPC: WaitForReady does not retry an RPC
+	// that started on the old transport and then received EOF.
 	stop()
+	if !r.conn.WaitForStateChange(ctx, connectivity.Ready) {
+		t.Fatal("gRPC did not observe the old endpoint shutdown")
+	}
 	startFakeUnixServer(t, name)
 	client := runtimeapi.NewRuntimeServiceClient(r.conn)
 	if _, err := client.ListPodSandbox(ctx, &runtimeapi.ListPodSandboxRequest{}, grpc.WaitForReady(true)); err != nil {
