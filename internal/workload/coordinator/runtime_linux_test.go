@@ -102,6 +102,12 @@ func fakeUnixServer(t *testing.T) (string, *fakeCRI, func()) {
 		t.Cleanup(func() { closeFixture(t, root) })
 		name = filepath.Join("/proc/self/fd", fmt.Sprint(root.Fd()), "cri.sock")
 	}
+	fake, stop := startFakeUnixServer(t, name)
+	return name, fake, stop
+}
+
+func startFakeUnixServer(t *testing.T, name string) (*fakeCRI, func()) {
+	t.Helper()
 	l, err := net.Listen("unix", name)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +135,7 @@ func fakeUnixServer(t *testing.T) (string, *fakeCRI, func()) {
 		})
 	}
 	t.Cleanup(stop)
-	return name, fake, stop
+	return fake, stop
 }
 
 func closeFixture(t *testing.T, closer io.Closer) {
@@ -353,6 +359,40 @@ func TestUnixRuntimeRechecksClaimAndRetiresOutageContinuity(t *testing.T) {
 	server.mu.Unlock()
 	if _, b, err := r.Poll(context.Background()); err == nil || len(b) != 0 || len(host.active) != 0 {
 		t.Fatal("changed PID status retained binding")
+	}
+}
+
+func TestUnixRuntimeRetiresEvidenceAfterAutomaticReconnect(t *testing.T) {
+	name, _, stop := fakeUnixServer(t)
+	host, _, _ := fixtureHost(t)
+	cfg := DefaultUnixRuntimeConfig(name, uint32(os.Getuid()), TrustedVerboseInfoPID{AssumeLivePIDOwnership: true}, host)
+	cfg.AssumeExclusiveCgroupOwnership = true
+	r, err := NewUnixRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFixture(t, r)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, first, err := r.Poll(ctx)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("initial poll: %v, %v", first, err)
+	}
+
+	// Restart the test-owned endpoint with identical inventory. Confirm that
+	// gRPC can reach it on the same ClientConn without exposing an RPC error.
+	stop()
+	startFakeUnixServer(t, name)
+	client := runtimeapi.NewRuntimeServiceClient(r.conn)
+	if _, err := client.ListPodSandbox(ctx, &runtimeapi.ListPodSandboxRequest{}, grpc.WaitForReady(true)); err != nil {
+		t.Fatalf("automatic reconnect: %v", err)
+	}
+	if _, bindings, err := r.Poll(ctx); err == nil || len(bindings) != 0 || len(host.active) != 0 {
+		t.Fatalf("reconnect did not retire evidence: bindings=%v active=%d err=%v", bindings, len(host.active), err)
+	}
+	_, after, err := r.Poll(ctx)
+	if err != nil || len(after) != 1 || after[0].Lifetime == first[0].Lifetime {
+		t.Fatalf("fresh poll did not issue a new lifetime: %v, %v", after, err)
 	}
 }
 

@@ -124,8 +124,12 @@ after verification. Freshness bounds do not substitute for event-time evidence.
 * Defaults: 3-second connect budget, 5-second RPC deadlines, 16 MiB receive/
   64 KiB send message limits. Every list/status RPC is bounded by the caller's
   overall 10-second poll budget; no unbounded goroutine-per-container fanout.
-  gRPC reconnect uses capped randomized exponential backoff; the coordinator's
-  failed poll/watch sessions use capped exponential scheduling (1–15 seconds).
+  gRPC reconnect uses capped randomized exponential backoff. A poll rejects a
+  client connection that has dialed more than once, even if `WaitForReady` hid
+  the disconnect and the inventory is unchanged. This retires host evidence
+  before polling again on a new connection. It does not notify the routing path
+  at disconnect time. The coordinator's failed poll/watch sessions use capped
+  exponential scheduling (1–15 seconds).
 * Pod list uses consistent opaque resourceVersion pagination and checks every
   returned node locally. Watch starts from that version with the identical
   node filter. Bookmarks do not renew the entire cache's age. UID-safe deletion,
@@ -175,6 +179,17 @@ independently verified, bounded ownership contract; if the runtime cannot supply
 it, leave that stack unsupported. Exercise ordinary child processes, shared or
 delegated cgroups, task replacement, and lifecycle-stream loss or reconnect before
 trusting even an audit-only identity producer.
+
+The two-node K3s fixture uses containerd `v2.1.5-k3s1`, `io.containerd.runc.v2`
+with runc `1.4.0`, systemd cgroups, and Linux `6.8.0-147-generic`. In that
+[containerd revision](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/container_status.go#L153-L170),
+verbose CRI status takes the PID from the container's stored status. The native
+[task Get path](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/plugins/services/tasks/local.go#L385-L403)
+queries task state, but returns a PID and status, not a process-incarnation
+handle or exclusive cgroup claim. Match exact task and process identity and
+prove cgroup ownership separately before opting in on this stack. Do not
+give the daemon access to the full containerd socket to qualify this path;
+that endpoint also exposes mutating RPCs.
 
 Test event-time capture separately from action commit. The event must carry
 the token read from its actual cgroup. A delayed evaluator must also lose the
