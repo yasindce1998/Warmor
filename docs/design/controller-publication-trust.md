@@ -187,6 +187,8 @@ the destination identity; the source ledger did not change. The release,
 namespace, CRD, and both hosts' fixture directories were removed and cleanup
 was verified. Log SHA-256:
 `e1678dc6d1d4725bbdffe4324c354f066c83f0acaf6a2aaa2c0f2d721f170145`.
+Frozen harness SHA-256:
+`f711d1efa36820fe4c8a4e6bc48deddc213f2c77c2691985d0c8cb9716fad633`.
 
 This tested a stale API precondition and an orderly transfer with the complete
 source ledger. A delayed controller request and an ahead reservation at the
@@ -264,7 +266,19 @@ checkpoints was verified. Log SHA-256:
 `620569a1db17f1968b945ddee15d264bd2501f3d72e11adda625ede13a0c7349`.
 
 This covered an existing worker's first signed enrollment during a controlled
-audit migration. Released-binary upgrades remain unqualified.
+audit migration.
+
+### Local K3s released-binary upgrade: baseline attempt
+
+The fixture verified the `v0.4.2` release's attested checksum manifest and
+both image indexes against the tagged commit and release workflow. It pulled
+the published controller and daemon images by digest and installed the
+published chart. The controller compiled and published the audit policy. A
+clock jump split the guests by nearly two hours during the baseline run. TLS
+handshakes failed and the policy remained `Published` with one applied node.
+The run stopped before the upgrade; its readiness probes and partial receipts
+do not qualify the upgrade. Cleanup was independently verified. Log SHA-256:
+`820e63db0c3d43efde92861be443b1f1db1ffe1e20d18ecffe843c697c3c648c`.
 
 ### Local K3s new-node admission: partial evidence
 
@@ -273,11 +287,17 @@ third K3s VM registered and became Ready. It had no signed checkpoint, and
 its Warmor daemon refused to start. DaemonSet desired count rose to three,
 and the existing two-node receipt roster no longer sustained `Active`; the
 policy reported `Published` without a receipt deadline. The attempts stopped
-before confirming the third node's ingress source and before enrollment. A
-later retry also hit a K3s agent startup timeout. No three-node receipt quorum
-or concurrent publication during enrollment was demonstrated. The run that
-verified the unenrolled daemon refusal and the loss of two-node `Active` has
-log SHA-256 `c3bee0a5758265acde1f96346c4444e88e8f9a2dafe85e010ebf5ce56e5475ef`.
+before confirming the third node's ingress source and before enrollment. One
+retry hit a K3s agent startup timeout. With a longer startup allowance, the
+next retry passed the agent and containerd checks and reproduced the daemon
+refusal and loss of `Active`. The host-network Service probe failed to connect,
+and the server capture did not confirm an inbound source. No policy allowlist
+entry was inferred from the joiner's route or Pod CIDR. No concurrent
+publication during enrollment or three-node receipt quorum was demonstrated.
+Log SHA-256: `c3bee0a5758265acde1f96346c4444e88e8f9a2dafe85e010ebf5ce56e5475ef`
+(initial observation) and
+`36796b814b40e1a12f47a627fba327fa8e5d7435d2469e77eb198c8f92caeca3`
+(retry through the Service probe).
 
 ### Local K3s signed ConfigMap rollback
 

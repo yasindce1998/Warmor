@@ -66,7 +66,10 @@ Local qualification is called out separately from hosted evidence.
   ledger and regained fresh quorum after receipt expiry. A
   [planned cross-host handover](design/controller-publication-trust.md#local-k3s-planned-writer-handover)
   rejected a stale write, transferred the exact ledger, and regained fresh
-  quorum before the destination advanced the publication. In the
+  quorum before the destination advanced the publication. A
+  [released-binary baseline attempt](design/controller-publication-trust.md#local-k3s-released-binary-upgrade-baseline-attempt)
+  used the published `v0.4.2` chart and verified image digests, but clock skew
+  prevented two fresh TLS receipts before any upgrade. In the
   [partial new-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-partial-evidence),
   the third node registered, but its unenrolled daemon refused startup and the
   two-node roster no longer reached `Active`. Successful three-node enrollment
