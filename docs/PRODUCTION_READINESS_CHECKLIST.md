@@ -50,6 +50,9 @@ Local qualification is called out separately from hosted evidence.
 - [x] Exercise [event-time cgroup tokens](design/node-workload-coordinator.md#probe-event-time-cgroup-tokens-on-a-real-kernel)
   through rotation, revocation, rebinding and deletion on both nodes. The
   merged probe is test-only; no daemon loads it.
+- [x] Merge the [publication precondition fix](https://github.com/yasindce1998/Warmor/pull/94).
+  The controller reads the ConfigMap resourceVersion before listing desired
+  policies, so a competing write invalidates the original reconcile's update.
 - [x] Merge the [signed publication design](https://github.com/yasindce1998/Warmor/pull/96).
   The opt-in implementation and its qualification are tracked separately below.
 - [ ] Qualify signed controller publication recovery and writer handover. Draft
@@ -85,9 +88,13 @@ Local qualification is called out separately from hosted evidence.
   restoring the compatible images regained fresh quorum for the exact
   publication. The [missing-ledger drill](design/controller-publication-trust.md#local-k3s-missing-writer-ledger-refusal)
   verified startup refusal with an intact ConfigMap and fresh quorum after
-  restoring the exact ledger. Version skew between signed-capable releases,
-  recovery without the exact bytes, power-loss continuity, and datastore
-  rollback across handover remain open.
+  restoring the exact ledger. A [same-host SQLite rollback across handover](design/controller-publication-trust.md#local-k3s-rollback-of-the-writer-assignment)
+  restored the old marker with both writers stopped. The approved destination
+  rejected it, then regained fresh quorum after the operator reinstated the
+  approved assignment. Exact publication bytes, the ConfigMap UID and both
+  ledgers were unchanged. Abrupt source loss, restores that can restart an old
+  writer, skew between signed-capable releases, recovery without the exact
+  bytes, and power-loss continuity remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

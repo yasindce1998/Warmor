@@ -215,6 +215,42 @@ fixture was removed. Passing log SHA-256:
 Frozen harness SHA-256:
 `05623a69518a54b4850ba7243d02df7e17454227faee0bfb5f861bc8bc737725`.
 
+### Local K3s rollback of the writer assignment
+
+A two-node `d38cf84` drill saved SQLite on the K3s server with the source
+writer stopped, transferred the intact ledger, and brought up the destination
+on `warmor-worker`. The operator stopped the destination before restoring the
+backup on the same server. A 35-second API outage exceeded the 30-second
+receipt TTL. The restore erased a post-backup marker and returned the ConfigMap
+to the source assignment and the Deployment to zero replicas.
+
+When started explicitly, the approved destination logged a fence mismatch.
+Policy status recorded `Error` with no counted receipts or receipt deadline.
+The operator stopped the destination, restored the independently approved
+assignment, and restarted it. The policy regained `Active` with two fresh
+pod-bound TLS receipts measured after the correction. The ConfigMap UID and
+exact envelope, WASM, and journal stayed unchanged, as did both writer ledgers.
+Fixture cleanup and NTP restoration were independently verified on both guests.
+Passing log SHA-256:
+`c66b989b5344e3ed27be8ddd6996a03a90e094b981b1586f66f307822cb3151c`.
+Frozen harness SHA-256:
+`4a03066ff775ad584dd76a10b9f1e79b38c78766ab8a44edc0d6d7f6273611e1`.
+SQLite helper SHA-256:
+`bd710f390f041b7af8a65bf4646ffa7342ba0cb1a38224acee419ccf44dbc31f`.
+
+Both earlier runs observed the refusal but did not verify recovery: the first
+timed out waiting for fresh quorum after the correction, and the second queried
+logs before the destination container could start, aborting before correction.
+First partial-run log SHA-256:
+`9e5232547918d168f8a1274485756567e2ecc129c94b60076fc66079b1917789`.
+Second partial-run log SHA-256:
+`0779b8f0f8b94d2b0abcb4ba8e06ec4805c86c049e3093bb598d36da06779c2d`.
+
+This qualifies an orderly transfer with both writers stopped at restore and
+an intact ledger on each host. It neither establishes ownership from restored
+Kubernetes state nor qualifies an abrupt source loss or a restore that can
+restart an old writer.
+
 ## Acceptance evidence
 
 - Unit and fake-API tests: cross-installation replay, digest/metadata mutation,
