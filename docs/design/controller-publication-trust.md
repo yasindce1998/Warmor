@@ -215,6 +215,28 @@ fixture was removed. Passing log SHA-256:
 Frozen harness SHA-256:
 `05623a69518a54b4850ba7243d02df7e17454227faee0bfb5f861bc8bc737725`.
 
+### Local K3s paused-source fence refusal
+
+In a separate two-node `d38cf84` run, the operator paused the source
+controller task in containerd, changed the ConfigMap writer assignment and
+waited 35 seconds. The stored `Active` status with two receipts expired. The
+same source container and host PID resumed, rejected the new assignment, and
+reported `Error` without counted receipts or a receipt deadline. Its ledger
+and the fenced ConfigMap, including resourceVersion, stayed unchanged.
+
+The operator then stopped the source, confirmed its task was gone, and copied
+the ledger under lock. Only then did the destination start. It regained two
+fresh pod-bound TLS receipts with the fenced ConfigMap and both ledgers
+unchanged. Fixture cleanup and NTP restoration were independently verified.
+Passing log SHA-256:
+`5d29eb67fffc0a9ea76891cfa544551511949e28bfd7ca950e6a1ee43b217ef2`.
+Frozen harness SHA-256:
+`fad2f0e85b47cbfbb050eed84e345936f87e9fbf3b3dd4d6c10f0802a55cb066`.
+
+This covers a paused source reconciling against the changed assignment after
+resume, before the destination starts. It does not exercise a writer PUT or a
+receipt/status request already past its fence check when paused.
+
 ### Local K3s rollback of the writer assignment
 
 A two-node `d38cf84` drill saved SQLite on the K3s server with the source

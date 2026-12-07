@@ -92,7 +92,10 @@ Local qualification is called out separately from hosted evidence.
   restored the old marker with both writers stopped. The approved destination
   rejected it, then regained fresh quorum after the operator reinstated the
   approved assignment. Exact publication bytes, the ConfigMap UID and both
-  ledgers were unchanged. Abrupt source loss, restores that can restart an old
+  ledgers were unchanged. In a [paused-source drill](design/controller-publication-trust.md#local-k3s-paused-source-fence-refusal),
+  the same task resumed after receipt expiry and rejected the new assignment.
+  The destination started only after source exit and ledger transfer. Abrupt
+  source loss, stale in-flight requests, restores that can restart an old
   writer, skew between signed-capable releases, recovery without the exact
   bytes, and power-loss continuity remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
