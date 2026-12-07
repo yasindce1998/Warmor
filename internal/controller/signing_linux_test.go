@@ -223,6 +223,27 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 	}
 	reconcile(destination)
 	read(destination, 11, 1)
+	// Reverse the ordering: the current writer commits after the operator
+	// inspects the object but before the operator attempts to change the fence.
+	path := configMapPath(destinationOpts.ConfigMapNamespace, destinationOpts.ConfigMapName)
+	var fenceChange ConfigMap
+	if err := ctl.kube.Get(ctx, path, &fenceChange); err != nil {
+		t.Fatal(err)
+	}
+	cr.Metadata.Generation++
+	reconcile(destination)
+	winner := read(destination, 12, 1)
+	fenceChange.Metadata.Annotations[AnnotationWriter] = "successor-writer"
+	if err := ctl.kube.Update(ctx, path, &fenceChange, nil); !errors.As(err, &conflict) || conflict.Code != http.StatusConflict {
+		t.Fatalf("stale fence change overwrote a committed publication: %v", err)
+	}
+	if got := read(destination, 12, 1); got.ID() != winner.ID() {
+		t.Fatal("the rejected fence change modified the winning publication")
+	}
+	floor, err = reopened.InstallTrust(rotated.signing.trust)
+	if err != nil || floor.Sequence != 12 || floor.ID != winner.SignedPublicationID {
+		t.Fatalf("the winning write was not retained in the ledger: %+v (%v)", floor, err)
+	}
 	api.configMaps[cmKey].Metadata.UID = "replacement-configmap"
 	if _, err := destination.publishedManifest(ctx); !errors.Is(err, ErrPublicationFence) {
 		t.Fatalf("replacement UID was accepted with copied writer identity: %v", err)

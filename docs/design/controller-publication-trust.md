@@ -191,9 +191,12 @@ Frozen harness SHA-256:
 `f711d1efa36820fe4c8a4e6bc48deddc213f2c77c2691985d0c8cb9716fad633`.
 
 This tested a stale API precondition and an orderly transfer with the complete
-source ledger. A delayed controller request and an ahead reservation at the
-fence boundary are covered by the local fake-API regression. Datastore rollback
-across a handover, abrupt source host loss, and credential fencing remain open.
+source ledger. The local fake-API regression covers both write/fence orderings:
+a stale writer PUT after the fence changed, with an ahead reservation repaired
+by the destination, and a stale operator fence change after a winning writer
+PUT, which leaves the committed publication and ledger intact. The latter
+ordering has not been exercised on the real API. Datastore rollback across a
+handover, abrupt source host loss, and credential fencing remain open.
 
 ## Acceptance evidence
 
