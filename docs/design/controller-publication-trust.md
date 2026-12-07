@@ -126,15 +126,18 @@ removed. Log SHA-256:
 This exercises local exclusion on one shared ledger. Cross-host handover,
 stale in-flight requests and datastore rollback across a handover remain open.
 
-### Proposed controlled writer handover
+### Experimental controlled writer handover
 
-Start with a planned handover, where the source ledger is available. Give each
-assignment a unique operator-provisioned writer identity. Require that identity
-on the publication ConfigMap itself. Bind each reconcile to the UID, resource
-version and matching writer identity read before the CR list. Reconcile and
-repair must never adopt a different writer identity from Kubernetes or silently
-create a replacement for a missing fenced ConfigMap. Require a supported
-controller version on both hosts; an older writer does not honor this fence.
+The optional fence is for a planned handover with an available source ledger.
+Give each assignment a unique operator-provisioned writer identity. Mark the
+existing publication ConfigMap with `warmor.io/publication-writer` and set
+`controller.signedPublication.writerIdentity` and `configMapUID` to the approved
+assignment and object UID. Direct binary deployments use `--publication-writer`
+and `--publication-configmap-uid` for both serving and repair. The writer uses
+the matching ConfigMap UID, resource version, and identity read before the CR
+list. Reconcile and repair neither adopt a new identity from Kubernetes nor
+create a replacement for a missing fenced object. Both hosts must use a binary
+that understands the fence. Stop older binaries before marking the object.
 
 With the destination writer stopped, the operator changes the writer identity
 on the existing ConfigMap using UID/resourceVersion preconditions. An old
@@ -153,14 +156,15 @@ the new writer only after verifying the fence, ledger, and approved desired
 input; require fresh exact-publication receipts. Keep the retired identity and
 any authority to reuse its credentials outside the Kubernetes restore domain.
 
-This is a proposed planned-handover protocol. A ConfigMap fence can roll back
-with the datastore, so stop writers and invalidate retired access before
-restoring Kubernetes; do not use the restored marker to infer ownership.
+The runtime fence is implemented; the operational transfer is not automated.
+A ConfigMap fence can roll back with the datastore. Stop writers and invalidate
+retired access before restoring Kubernetes; do not use the restored marker to
+infer ownership.
 Qualify both write/fence orderings, a paused writer resuming after transfer,
 lost responses, object replacement, and rollback of the fence. An unavailable
 source ledger or trust-era change requires separate operator authorization and
 a recovery design that preserves node replay floors. Keep the pinned single
-`Recreate` writer until a qualified protocol is implemented.
+`Recreate` writer; the optional fence does not enable automatic failover.
 
 ## Acceptance evidence
 

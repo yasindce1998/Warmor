@@ -107,6 +107,9 @@ Create the name of the priority class to use
 {{- fail "controller.enabled and policy.existingConfigMap are mutually exclusive" -}}
 {{- end -}}
 {{- with .Values.controller.signedPublication -}}
+{{- if and (or .writerIdentity .configMapUID) (not (and .enabled .writerIdentity .configMapUID)) -}}
+{{- fail "publication writer fence requires signedPublication enabled, writerIdentity and configMapUID" -}}
+{{- end -}}
 {{- if .enabled -}}
 {{- if or (not $.Values.controller.enabled) (not $.Values.daemon.auditMode) -}}
 {{- fail "signedPublication requires controller.enabled and daemon.auditMode" -}}

@@ -173,11 +173,21 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 	if got := read(restarted, 10, 1); got.ID() != committed.ID() {
 		t.Fatal("restart changed the exact publication after a failed response")
 	}
+	// The operator marks the existing object and both controllers pin its UID.
+	// The contender must verify the identity on each read, including receipts.
+	current := api.configMaps[cmKey]
+	current.Metadata.Annotations[AnnotationWriter] = "source-writer"
+	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, ErrPublicationFence) {
+		t.Fatalf("unfenced controller retained authority on a marked ConfigMap: %v", err)
+	}
+	restarted.opts.PublicationFence = PublicationFence{Writer: "source-writer", UID: current.Metadata.UID}
+	reconcile(restarted)
 	// A competing update changes the API precondition, even if it only edits
 	// metadata. The unpublished reservation is still consumed and fences reuse.
 	cr.Metadata.Generation++
 	api.afterPolicyList = func() {
 		api.rv++
+		api.configMaps[cmKey].Metadata.Annotations[AnnotationWriter] = "destination-writer"
 		api.configMaps[cmKey].Metadata.ResourceVersion = fmt.Sprint(api.rv)
 	}
 	var conflict *kube.StatusError
@@ -188,14 +198,37 @@ func TestSignedControllerJournalRotationAndReservation(t *testing.T) {
 	if err != nil || floor.Sequence != 11 || floor.ID == committed.SignedPublicationID {
 		t.Fatalf("conflicted write reused or lost its reservation: %+v (%v)", floor, err)
 	}
-	if _, err := restarted.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
-		t.Fatalf("publish after conflict did not require recovery: %v", err)
+	if _, err := restarted.Reconcile(ctx); !errors.Is(err, ErrPublicationFence) {
+		t.Fatalf("old writer adopted the destination fence after conflict: %v", err)
 	}
-	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, publication.ErrReplay) {
-		t.Fatalf("stale ConfigMap could still solicit receipts: %v", err)
+	if _, err := restarted.publishedManifest(ctx); !errors.Is(err, ErrPublicationFence) {
+		t.Fatalf("old writer could still solicit receipts after handover: %v", err)
+	}
+	destinationOpts := restarted.opts
+	destinationOpts.PublicationFence.Writer = "destination-writer"
+	destination := New(ctl.kube, destinationOpts)
+	if err := destination.EnableSigning("new", newKey, rotated.signing.trust, reopened); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := destination.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
+		t.Fatalf("destination did not require repair of the ahead reservation: %v", err)
+	}
+	current = api.configMaps[cmKey]
+	approval := PublicationRepair{ID: floor.ID, UID: current.Metadata.UID, ResourceVersion: current.Metadata.ResourceVersion}
+	if _, err := New(ctl.kube, restarted.opts).RepairSignedPublication(ctx, reopened, rotated.signing.trust, approval, nil); !errors.Is(err, ErrPublicationFence) {
+		t.Fatalf("old writer repaired under the destination fence: %v", err)
+	}
+	if got, err := New(ctl.kube, destinationOpts).RepairSignedPublication(ctx, reopened, rotated.signing.trust, approval, nil); err != nil || got != floor {
+		t.Fatalf("destination could not restore the exact reservation: %+v (%v)", got, err)
+	}
+	reconcile(destination)
+	read(destination, 11, 1)
+	api.configMaps[cmKey].Metadata.UID = "replacement-configmap"
+	if _, err := destination.publishedManifest(ctx); !errors.Is(err, ErrPublicationFence) {
+		t.Fatalf("replacement UID was accepted with copied writer identity: %v", err)
 	}
 	delete(api.configMaps, cmKey)
-	if _, err := restarted.Reconcile(ctx); err == nil || api.configMaps[cmKey] != nil {
+	if _, err := destination.Reconcile(ctx); !errors.Is(err, ErrPublicationFence) || api.configMaps[cmKey] != nil {
 		t.Fatalf("missing reserved publication was replaced: %v", err)
 	}
 	if got, err := reopened.InstallTrust(rotated.signing.trust); err != nil || got != floor {

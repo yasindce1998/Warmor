@@ -55,6 +55,9 @@ func (c *Controller) EnableSigning(keyID string, key ed25519.PrivateKey, trust p
 
 func (c *Controller) authenticatedPublication(cm *ConfigMap) (publication.Publication, error) {
 	if c.signing == nil {
+		if c.opts.PublicationFence.required() {
+			return publication.Publication{}, errors.New("a publication writer fence requires signed publication")
+		}
 		if cm != nil {
 			if _, signed := cm.Data[publication.DataKey]; signed {
 				return publication.Publication{}, errors.New("unsigned controller refuses a signed ConfigMap")

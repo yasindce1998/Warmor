@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"flag"
+
+	"github.com/yasindce1998/warmor/internal/controller"
 )
 
 var (
@@ -17,13 +19,25 @@ var (
 	repairRV            = flag.String("publication-repair-resource-version", "", "Expected resourceVersion of the managed ConfigMap to repair")
 	repairCreate        = flag.Bool("publication-repair-create", false, "Explicitly authorize repair by creating the ConfigMap only if absent")
 	repairJournal       = flag.String("publication-repair-journal", "", "Independently saved exact journal file (legacy reservations only)")
+	publicationWriter   = flag.String("publication-writer", "", "Unique operator-approved writer identity on a fenced signed ConfigMap")
+	publicationUID      = flag.String("publication-configmap-uid", "", "Independently approved UID of the fenced signed ConfigMap")
 )
 
+func configuredPublicationFence() controller.PublicationFence {
+	return controller.PublicationFence{Writer: *publicationWriter, UID: *publicationUID}
+}
+
 func signingConfigured() bool {
-	return *signingInstallation != "" || *signingTrust != "" || *signingState != "" || *signingKey != "" || *signingKeyID != "" || *signingEnroll != 0 || *repairID != ""
+	return *signingInstallation != "" || *signingTrust != "" || *signingState != "" || *signingKey != "" || *signingKeyID != "" || *signingEnroll != 0 || *repairID != "" || *publicationWriter != "" || *publicationUID != ""
 }
 
 func validateSigningFlags() error {
+	if err := configuredPublicationFence().Validate(); err != nil {
+		return err
+	}
+	if *publicationWriter != "" && (*signingEnroll != 0 || *repairCreate) {
+		return errors.New("writer fence applies only to an existing signed ConfigMap")
+	}
 	if *repairID == "" && (*repairUID != "" || *repairRV != "" || *repairCreate || *repairJournal != "") {
 		return errors.New("repair options require --publication-repair")
 	}

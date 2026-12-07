@@ -24,7 +24,12 @@ rules:
     verbs: ["update"]
   - apiGroups: [""]
     resources: ["configmaps"]
+    {{- if $signed.writerIdentity }}
+    resourceNames: [{{ include "warmor.effectivePolicyName" . | quote }}]
+    verbs: ["get", "update"]
+    {{- else }}
     verbs: ["get", "create", "update"]
+    {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -145,6 +150,10 @@ spec:
             - "--publication-trust=/var/lib/warmor-publication/trust.json"
             - "--publication-ledger=/var/lib/warmor-publication/ledger"
             - "--publication-private-key=/etc/warmor-signing/private-key.pem"
+            {{- if $signed.writerIdentity }}
+            - {{ printf "--publication-writer=%s" $signed.writerIdentity | quote }}
+            - {{ printf "--publication-configmap-uid=%s" $signed.configMapUID | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.controller.nodeReceipts.enabled }}
             - "--node-receipts"

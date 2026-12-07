@@ -80,6 +80,7 @@ func main() {
 		Namespace:          targetNamespace,
 		ConfigMapNamespace: cmNamespace,
 		ConfigMapName:      *configMapName,
+		PublicationFence:   configuredPublicationFence(),
 		PolicyName:         *policyName,
 		DefaultPolicyPath:  *defaultPolicyPath,
 		CacheDir:           *cacheDir,

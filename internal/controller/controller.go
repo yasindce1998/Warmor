@@ -33,6 +33,7 @@ const (
 	AnnotationPolicySHA = "warmor.io/policy-sha256"
 	AnnotationSources   = "warmor.io/sources"
 	AnnotationCompiler  = "warmor.io/compiler-version"
+	AnnotationWriter    = "warmor.io/publication-writer"
 )
 
 // Options configures the controller.
@@ -45,6 +46,9 @@ type Options struct {
 	// effective policy is synced into.
 	ConfigMapNamespace string
 	ConfigMapName      string
+	// PublicationFence is independently provisioned for an existing signed
+	// ConfigMap during a controlled writer handover.
+	PublicationFence PublicationFence
 	// PolicyName is the name of the merged effective policy.
 	PolicyName string
 	// DefaultPolicyPath is a compiled .wasm synced verbatim while no
@@ -601,6 +605,9 @@ func (c *Controller) readConfigMap(ctx context.Context) (*ConfigMap, error) {
 	var existing ConfigMap
 	err := c.kube.Get(ctx, configMapPath(c.opts.ConfigMapNamespace, c.opts.ConfigMapName), &existing)
 	if kube.IsNotFound(err) {
+		if c.opts.PublicationFence.required() {
+			return nil, ErrPublicationFence
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -608,6 +615,9 @@ func (c *Controller) readConfigMap(ctx context.Context) (*ConfigMap, error) {
 	}
 	if existing.Metadata.Labels["app.kubernetes.io/managed-by"] != "warmor-controller" {
 		return nil, fmt.Errorf("refusing to overwrite ConfigMap not managed by warmor-controller")
+	}
+	if err := c.opts.PublicationFence.check(&existing); err != nil {
+		return nil, err
 	}
 	return &existing, nil
 }

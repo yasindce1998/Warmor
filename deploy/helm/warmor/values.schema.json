@@ -49,7 +49,9 @@
             "signingSecretName": {"type": "string"},
             "controllerNode": {"type": "string"},
             "controllerHostPath": {"type": "string"},
-            "daemonHostPath": {"type": "string"}
+            "daemonHostPath": {"type": "string"},
+            "writerIdentity": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{0,128}$"},
+            "configMapUID": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{0,128}$"}
           }
         },
         "nodeReceipts": {

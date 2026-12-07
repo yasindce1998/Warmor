@@ -42,6 +42,9 @@ func (c *Controller) RepairSignedPublication(ctx context.Context, store *publica
 	if c.signing != nil || c.receipts != nil {
 		return publication.Checkpoint{}, errors.New("repair cannot run with signing or receipts enabled")
 	}
+	if c.opts.PublicationFence.required() && (repair.Create || repair.UID != c.opts.PublicationFence.UID) {
+		return publication.Checkpoint{}, ErrPublicationFence
+	}
 	target := trust.VerificationTrust().Target
 	if target.Namespace != c.opts.ConfigMapNamespace || target.Name != c.opts.ConfigMapName || target.WatchNamespace != c.opts.Namespace {
 		return publication.Checkpoint{}, publication.ErrTarget
