@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -210,8 +211,8 @@ type exitAfterReservationLedger struct {
 	*publication.CheckpointStore
 }
 
-func (s exitAfterReservationLedger) Commit(v publication.Verified, trust publication.TrustRevision) error {
-	if err := s.CheckpointStore.Commit(v, trust); err != nil {
+func (s exitAfterReservationLedger) Reserve(v publication.Verified, trust publication.TrustRevision) error {
+	if err := s.CheckpointStore.Reserve(v, trust); err != nil {
 		return err
 	}
 	os.Exit(exitAfterReservation)
@@ -307,8 +308,9 @@ func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
 	if err != nil || reserved.Sequence != 8 || reserved.ID == "" || reserved.ID == before.SignedPublicationID {
 		t.Fatalf("reservation was lost across restart: %+v (%v)", reserved, err)
 	}
-	if candidate, err := reopened.Recover(trust); err != nil || candidate.Checkpoint() != reserved {
-		t.Fatalf("reserved envelope and WASM were not recoverable: %+v (%v)", candidate.Checkpoint(), err)
+	candidate, err := reopened.RecoverReservation(trust, nil)
+	if err != nil || candidate.Checkpoint() != reserved || len(candidate.Journal()) == 0 || bytes.Equal(candidate.Journal(), []byte(previous.Data[SnapshotDataKey])) {
+		t.Fatalf("the new exact journal was not reserved with the envelope and WASM: %+v (%v)", candidate.Checkpoint(), err)
 	}
 	if _, err := restarted.Reconcile(ctx); !errors.Is(err, publication.ErrReplay) {
 		t.Fatalf("replacement tried to reconcile without its exact reservation: %v", err)
@@ -324,5 +326,76 @@ func TestSignedControllerRestartAfterReservationBeforeWrite(t *testing.T) {
 	}
 	if got, err := reopened.InstallTrust(trust); err != nil || got != reserved {
 		t.Fatalf("refused restart changed the reservation: %+v (%v)", got, err)
+	}
+
+	// The one-shot repair never has signing credentials or a receipt server.
+	repairer := New(ctl.kube, ctl.opts)
+	approval := PublicationRepair{ID: reserved.ID, UID: previous.Metadata.UID, ResourceVersion: previous.Metadata.ResourceVersion}
+	for name, bad := range map[string]PublicationRepair{
+		"wrong ID":         {ID: before.SignedPublicationID, UID: approval.UID, ResourceVersion: approval.ResourceVersion},
+		"wrong UID":        {ID: reserved.ID, UID: "recreated", ResourceVersion: approval.ResourceVersion},
+		"wrong version":    {ID: reserved.ID, UID: approval.UID, ResourceVersion: "stale"},
+		"target exists":    {ID: reserved.ID, Create: true},
+		"unapproved write": {ID: reserved.ID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := repairer.RepairSignedPublication(ctx, reopened, trust, bad, nil); err == nil {
+				t.Fatal("repair accepted incorrect approval")
+			}
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			if api.configMapPUTs != puts || api.configMaps[cmKey] != previous {
+				t.Fatal("refused repair changed the ConfigMap")
+			}
+		})
+	}
+	api.mu.Lock()
+	api.conflicts = 1
+	api.mu.Unlock()
+	if _, err := repairer.RepairSignedPublication(ctx, reopened, trust, approval, nil); !errors.As(err, new(*kube.StatusError)) {
+		t.Fatalf("repair did not stop on a competing write: %v", err)
+	}
+	api.mu.Lock()
+	if api.configMapPUTs != puts {
+		api.mu.Unlock()
+		t.Fatal("repair retried after conflict")
+	}
+	// Simulate an ambiguous response after the API persisted the exact bytes.
+	api.configMapReplyError = http.StatusInternalServerError
+	api.mu.Unlock()
+	if got, err := repairer.RepairSignedPublication(ctx, reopened, trust, approval, nil); err != nil || got != reserved {
+		t.Fatalf("exact repair could not confirm the committed write: %+v (%v)", got, err)
+	}
+	if _, err := repairer.RepairSignedPublication(ctx, reopened, trust, approval, nil); err == nil {
+		t.Fatal("old approval was refreshed after the repair changed resourceVersion")
+	}
+	api.mu.Lock()
+	actual := api.configMaps[cmKey]
+	api.configMapReplyError = 0
+	written = api.configMapPUTs == puts+1 && actual.Metadata.UID == approval.UID &&
+		bytes.Equal(actual.BinaryData[PolicyDataKey], candidate.Artifact()) && maps.Equal(actual.Data, map[string]string{
+		publication.DataKey: string(candidate.Envelope()), SnapshotDataKey: string(candidate.Journal()),
+	})
+	api.mu.Unlock()
+	if !written {
+		t.Fatal("repair did not restore exactly the reserved publication once")
+	}
+	if _, err := restarted.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := restarted.publishedManifest(ctx); err != nil || current.SignedPublicationID != reserved.ID || current.PublicationEpoch != candidate.Publication().Epoch {
+		t.Fatalf("repaired publication changed ID or epoch: %+v (%v)", current, err)
+	}
+	api.mu.Lock()
+	delete(api.configMaps, cmKey)
+	api.mu.Unlock()
+	if _, err := repairer.RepairSignedPublication(ctx, reopened, trust, approval, nil); err == nil {
+		t.Fatal("update approval allowed a create")
+	}
+	if got, err := repairer.RepairSignedPublication(ctx, reopened, trust, PublicationRepair{ID: reserved.ID, Create: true}, nil); err != nil || got != reserved {
+		t.Fatalf("explicit absent-only repair failed: %+v (%v)", got, err)
+	}
+	if got, err := reopened.InstallTrust(trust); err != nil || got != reserved {
+		t.Fatalf("repair changed the reservation: %+v (%v)", got, err)
 	}
 }

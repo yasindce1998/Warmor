@@ -234,42 +234,48 @@ recovery, key or trust rollback, server replacement, or other datastores.
 
 ### Reservation interruption before the API write
 
-A Linux regression runs the writer in a separate process with the real
-on-disk ledger and a fake Kubernetes API. The writer exits without cleanup
-after the durable commit but before the ConfigMap write. A replacement
-controller reopens the ledger and verifies the reserved envelope and WASM,
-then refuses publication and receipt solicitation while the API still holds
-the old ConfigMap. This covers refusal after writer process loss at that
-boundary. Neither the API nor the ledger has the reserved journal in this
-case, so the regression does not restore the publication or qualify recovery
-after power loss.
+A Linux regression runs the writer in a separate process with the on-disk
+ledger and a fake Kubernetes API. The writer exits without cleanup after the
+durable reservation but before the ConfigMap write. A replacement controller
+reopens the ledger and refuses publication and receipt solicitation while the
+API holds the old ConfigMap. A separate repair invocation reads the exact
+envelope, WASM, and journal from the ledger. The regression checks conflicting
+API writes, readback after an ambiguous write response, and explicit
+create-if-absent, without changing sequence, ID, or epoch. It does not
+simulate VM power loss.
 
-### Proposed recovery for a reservation missing from the API
+### Repairing a reservation missing from the API
 
-Keep the controller stopped when repairing a mismatch. For new reservations,
-the writer needs one atomic local record containing the exact accepted-source
-journal alongside the existing envelope, WASM, replay floor and trust mark.
-The journal must pass the same size, signed digest and source-summary checks
-as a normal publication. Do not store or project the journal on daemon nodes.
-Older reservations without a journal need an independently saved copy whose
-exact bytes verify against the existing reservation. A rebuilt or inferred
-journal is not recovery evidence.
+Stop the writer and confirm it has exited. The writer's version-2 ledger
+record atomically stores the exact journal alongside the envelope, WASM, replay
+floor and trust mark. Daemon records and projections still exclude the journal.
+For a version-1 ledger, pass `--publication-repair-journal=FILE` with an
+independently saved copy. Its exact bytes must match the signed digest and
+source summary; a rebuilt or inferred journal is not recovery evidence. Use a
+compatible controller binary: older binaries refuse the version-2 ledger.
 
-An explicit operator repair should hold the same writer ledger lock, verify
-current trust and the full reserved publication, and restore only that exact
-publication. It should require the expected UID and resource version for a
-replacement, or create only if absent with explicit operator approval. Read
-back and verify the reservation after a successful or ambiguous response.
-If a competing write changes the precondition, stop and inspect the new
-object. Do not re-sign, advance sequence, lower the floor, or refresh a stale
-write precondition during repair. Reconcile the approved desired CR state
-before requesting fresh receipts. An unavailable journal or ledger still
-requires a separately authorized recovery procedure.
+On the pinned ledger host, use `warmor-controller --publication-repair=ID`
+with the exact `--publication-{installation,trust,ledger}`, ConfigMap and
+watch arguments used for enrollment, and a verified HTTPS Kubernetes config
+with `get` and `update` on the managed ConfigMap. Repair requires the exact
+trust revision already installed in the ledger; resolve trust changes
+separately. Approve the full ID from the
+independent ledger and pass `--publication-repair-uid=UID` and
+`--publication-repair-resource-version=VERSION` from the inspected object.
+For an absent ConfigMap, explicitly pass `--publication-repair-create`
+instead; this requires `create` permission. Repair takes the writer's lock,
+does not use the signing key or serve receipts, and reads back the exact
+payload after a successful or ambiguous response. It neither advances the
+publication floor nor refreshes a stale write precondition. If it reports
+conflict or could not confirm the write, inspect the object and ledger before
+authorizing another operation.
 
-This path is not implemented. Qualify process loss before and after the API
-write, an ambiguous reply, changed UID/resource version, a missing or corrupt
-journal, and receipt expiry before enabling it. This repairs one reservation;
-it does not provide cross-host writer fencing or recover an authorized new era.
+With the writer stopped, restore or confirm the approved desired CR state
+before restarting it. Honor `receiptExpiresAt`; after an outage past that
+deadline, require fresh receipts for the restored publication. An unavailable
+journal or ledger requires a separately authorized procedure. Repair covers
+one exact reservation on the existing ledger host; it does not provide
+cross-host writer fencing or authorize a new era.
 
 ## Experimental Linux audit deployment
 
@@ -293,15 +299,14 @@ its `--controller-publication-enroll=N` and corresponding target and trust flags
 Use operator-established sequence minima, not values read from a projection.
 Provision an Ed25519 PKCS#8 PEM as `private-key.pem` in the controller-only Secret.
 
-The controller reserves the exact verified envelope and WASM in its ledger
+The controller reserves the exact verified envelope, WASM and journal in its ledger
 before sending the ConfigMap write. The next reconcile and the receipt server
 require the ConfigMap to contain that exact publication, including the journal
-whose digest is signed in the envelope. The ledger does not store the journal.
-If a write is lost or ambiguous and the ConfigMap does not contain the exact
-reservation, this version stops publishing and soliciting receipts.
-It does not automatically reissue a signed publication, delete the ledger, or
-accept a restored lower sequence. Operator recovery from this mismatch, host
-loss, and authorized era changes still require a qualified recovery protocol.
+whose digest is signed in the envelope. If a write is lost or ambiguous and
+the ConfigMap does not contain the exact reservation, the writer stops
+publishing and soliciting receipts. Use the explicit repair above if the
+exact reservation is available. Host loss and authorized era changes still
+require a qualified recovery protocol.
 Keep one `Recreate` writer pinned to its ledger host. For key rotation, stage
 overlapping public trust first, replace the writer with the new key, confirm
 fresh receipts, then retire the old key. Controller signer and trust inputs are

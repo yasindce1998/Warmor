@@ -223,6 +223,7 @@ type Verified struct {
 	signer      [ed25519.PublicKeySize]byte
 	wire        []byte
 	wasm        []byte
+	journal     []byte
 }
 
 func (v Verified) Publication() Publication {
@@ -236,6 +237,12 @@ func (v Verified) Artifact() []byte {
 	return bytes.Clone(v.wasm)
 }
 
+// Envelope returns a copy of the exact signed wire encoding.
+func (v Verified) Envelope() []byte { return bytes.Clone(v.wire) }
+
+// Journal returns the exact accepted-source bytes, if verified by Verify.
+func (v Verified) Journal() []byte { return bytes.Clone(v.journal) }
+
 // Checkpoint returns a candidate for persistence only as part of a successful
 // activation commit. Verify itself does not update durable or active state.
 func (v Verified) Checkpoint() Checkpoint {
@@ -245,7 +252,7 @@ func (v Verified) Checkpoint() Checkpoint {
 
 // Verify authenticates supplied bytes against a locally configured target, era,
 // key set and mandatory nonzero sequence floor. Inputs must remain immutable
-// during verification. The result owns the exact envelope and artifact bytes.
+// during verification. The result owns the exact envelope, artifact and journal.
 func Verify(wire, wasm, snapshot []byte, trust Trust, floor Checkpoint) (Verified, error) {
 	if !withinBudget(len(wire), len(wasm), len(snapshot)) {
 		return Verified{}, ErrInvalid
@@ -257,6 +264,7 @@ func Verify(wire, wasm, snapshot []byte, trust Trust, floor Checkpoint) (Verifie
 	if err := verified.publication.checkSnapshot(snapshot); err != nil {
 		return Verified{}, err
 	}
+	verified.journal = bytes.Clone(snapshot)
 	return verified, nil
 }
 

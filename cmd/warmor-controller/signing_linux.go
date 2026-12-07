@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"os"
 
 	"github.com/yasindce1998/warmor/internal/controller"
@@ -11,7 +13,7 @@ import (
 )
 
 func configureSigning(ctl *controller.Controller, opts controller.Options) (func(), error) {
-	target := publication.Target{InstallationID: *signingInstallation, Namespace: opts.ConfigMapNamespace, Name: opts.ConfigMapName, WatchNamespace: opts.Namespace}
+	target := publicationTarget(opts)
 	trust, err := publication.LoadTrustRevision(*signingTrust, target)
 	if err != nil {
 		return nil, err
@@ -52,4 +54,38 @@ func configureSigning(ctl *controller.Controller, opts controller.Options) (func
 		return nil, err
 	}
 	return func() { _ = store.Close() }, nil
+}
+
+func publicationTarget(opts controller.Options) publication.Target {
+	return publication.Target{InstallationID: *signingInstallation, Namespace: opts.ConfigMapNamespace, Name: opts.ConfigMapName, WatchNamespace: opts.Namespace}
+}
+
+func repairPublication(ctx context.Context, ctl *controller.Controller, opts controller.Options) error {
+	repair := controller.PublicationRepair{ID: *repairID, UID: *repairUID, ResourceVersion: *repairRV, Create: *repairCreate}
+	if err := repair.Validate(); err != nil {
+		return err
+	}
+	target := publicationTarget(opts)
+	trust, err := publication.LoadTrustRevision(*signingTrust, target)
+	if err != nil {
+		return err
+	}
+	store, err := publication.OpenCheckpointStore(*signingState, target)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	var journal []byte
+	if *repairJournal != "" {
+		journal, err = publication.ReadSavedJournal(*repairJournal)
+		if err != nil {
+			return err
+		}
+	}
+	floor, err := ctl.RepairSignedPublication(ctx, store, trust, repair, journal)
+	if err != nil {
+		return err
+	}
+	log.Printf("Verified repaired publication %s at sequence %d", floor.ID, floor.Sequence)
+	return nil
 }

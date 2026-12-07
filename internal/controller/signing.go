@@ -22,7 +22,7 @@ var signedReceiptPosture = nodereceipt.Posture{Audit: true}
 // store, never a daemon checkpoint or a volume restored with Kubernetes.
 type PublicationLedger interface {
 	InstallTrust(publication.TrustRevision) (publication.Checkpoint, error)
-	Commit(publication.Verified, publication.TrustRevision) error
+	Reserve(publication.Verified, publication.TrustRevision) error
 }
 
 type publicationSigner struct {
@@ -176,5 +176,5 @@ func (c *Controller) reserveSignedPublication(v publication.Verified) error {
 	if v.Checkpoint().ID == "" {
 		return nil
 	}
-	return c.signing.store.Commit(v, c.signing.trust)
+	return c.signing.store.Reserve(v, c.signing.trust)
 }

@@ -88,6 +88,15 @@ func main() {
 	}
 	api := kube.New(cfg)
 	ctl := controller.New(api, opts)
+	if *repairID != "" {
+		repairCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		err := repairPublication(repairCtx, ctl, opts)
+		cancel()
+		if err != nil {
+			log.Fatalf("repair publication: %v", err)
+		}
+		return
+	}
 	if signingConfigured() {
 		closeSigning, err := configureSigning(ctl, opts)
 		if err != nil {

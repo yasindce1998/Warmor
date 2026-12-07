@@ -160,6 +160,7 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 				return
 			}
 			f.rv++
+			cm.Metadata.UID = fmt.Sprintf("configmap-%d", f.rv)
 			cm.Metadata.ResourceVersion = fmt.Sprint(f.rv)
 			f.configMaps[key] = &cm
 			writeJSON(w, cm)
@@ -181,6 +182,10 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 				}
 				if body.Metadata.ResourceVersion != cm.Metadata.ResourceVersion {
 					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				if body.Metadata.UID != cm.Metadata.UID {
+					w.WriteHeader(http.StatusUnprocessableEntity)
 					return
 				}
 				f.configMapPUTs++

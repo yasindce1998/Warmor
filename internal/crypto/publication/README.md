@@ -36,6 +36,11 @@ and report the new identity only after live activation succeeds. Local recovery
 tests inject file and directory sync errors; they do not cover VM power loss or
 kernel/evaluator continuity.
 
+Writers use `Reserve` to retain all three verified payloads in a version-2
+record. `RecoverReservation` checks the exact retained journal, or verifies
+independently saved journal bytes for a legacy version-1 record. Daemons use
+`Commit` and keep their journal-free version-1 checkpoints.
+
 ## Daemon enrollment and audit activation
 
 Use an operator-managed trust file in a trusted local directory. Trust writers

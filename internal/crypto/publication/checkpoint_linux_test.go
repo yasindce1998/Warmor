@@ -1,6 +1,7 @@
 package publication
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"errors"
 	"os"
@@ -80,6 +81,18 @@ func TestCheckpointSurvivesRestartAndTrustRetirement(t *testing.T) {
 	first := verify(firstWire, old, floor)
 	if err := s.Commit(first, old); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.RecoverReservation(old, nil); !errors.Is(err, ErrNoJournal) {
+		t.Fatalf("legacy state unexpectedly carried a journal: %v", err)
+	}
+	if _, err := s.RecoverReservation(old, append(bytes.Clone(journal), '\n')); !errors.Is(err, ErrContent) {
+		t.Fatalf("repair accepted non-exact legacy journal: %v", err)
+	}
+	if got, err := s.RecoverReservation(old, journal); err != nil || got.Checkpoint() != first.Checkpoint() || !bytes.Equal(got.Journal(), journal) {
+		t.Fatalf("repair could not verify legacy reservation: %+v (%v)", got.Checkpoint(), err)
+	}
+	if err := s.Reserve(first, old); !errors.Is(err, ErrNoJournal) {
+		t.Fatalf("artifact-only verification was accepted for a reservation: %v", err)
 	}
 	floor, err = s.InstallTrust(overlap)
 	if err != nil || floor != first.Checkpoint() {
@@ -177,16 +190,18 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := VerifyArtifact(wire, wasm, trust.VerificationTrust(), floor)
+	wantJournal := bytes.Clone(journal)
+	v, err := Verify(wire, wasm, journal, trust.VerificationTrust(), floor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A mutable projection/cache buffer is not the persisted candidate.
 	clear(wire)
 	clear(wasm)
+	clear(journal)
 	fault := errors.New("injected sync error")
 	s.syncFile = func(*os.File) error { return fault }
-	if err := s.Commit(v, trust); !errors.Is(err, fault) || errors.Is(err, ErrIndeterminate) {
+	if err := s.Reserve(v, trust); !errors.Is(err, fault) || errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("file sync error: %v", err)
 	}
 	if got, err := s.InstallTrust(trust); got != floor || err != nil {
@@ -194,13 +209,13 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	}
 	s.syncFile = (*os.File).Sync
 	s.syncDir = func() error { return fault }
-	if err := s.Commit(v, trust); !errors.Is(err, ErrIndeterminate) || !errors.Is(err, fault) {
+	if err := s.Reserve(v, trust); !errors.Is(err, ErrIndeterminate) || !errors.Is(err, fault) {
 		t.Fatalf("directory sync error: %v", err)
 	}
 	if _, err := s.InstallTrust(trust); !errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("indeterminate store still exposed a floor: %v", err)
 	}
-	if _, err := s.Recover(trust); !errors.Is(err, ErrIndeterminate) {
+	if _, err := s.RecoverReservation(trust, nil); !errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("indeterminate store exposed a recovery artifact: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -213,9 +228,22 @@ func TestCheckpointCommitDurabilityBoundary(t *testing.T) {
 	if got, err := s.InstallTrust(trust); got != v.Checkpoint() || err != nil {
 		t.Fatalf("reopen did not recover the visible renamed record: %+v, %v", got, err)
 	}
-	recovered, err := s.Recover(trust)
-	if err != nil || recovered.Checkpoint() != v.Checkpoint() || string(recovered.Artifact()) != "artifact" {
+	recovered, err := s.RecoverReservation(trust, nil)
+	if err != nil || recovered.Checkpoint() != v.Checkpoint() || string(recovered.Artifact()) != "artifact" || !bytes.Equal(recovered.Journal(), wantJournal) {
 		t.Fatalf("reopen did not recover exact candidate bytes: %v, %v", recovered.Checkpoint(), err)
+	}
+	if _, err := s.RecoverReservation(trust, wantJournal); !errors.Is(err, ErrState) {
+		t.Fatalf("repair accepted a journal override for a v2 reservation: %v", err)
+	}
+	// Even when the local checksum is consistent, the journal must match the
+	// signature; it cannot be replaced with another valid JSON serialization.
+	corrupt := s.state
+	corrupt.Journal = append(bytes.Clone(wantJournal), '\n')
+	if err := s.write(corrupt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecoverReservation(trust, nil); !errors.Is(err, ErrContent) {
+		t.Fatalf("repair trusted a journal that disagreed with the signed digest: %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
