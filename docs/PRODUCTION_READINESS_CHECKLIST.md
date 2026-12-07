@@ -99,10 +99,14 @@ Local qualification is called out separately from hosted evidence.
   with local `ca71c71` and `d38cf84` builds kept signing enabled and the optional
   writer fence disabled. The older writer advanced the publication with mixed
   daemon versions, and returning to the newer images preserved the exact
-  payload and checkpoints. Abrupt source loss, stale in-flight requests,
+  payload and checkpoints. A [same-image Helm rollback](design/controller-publication-trust.md#local-k3s-helm-rollback-to-unsigned-audit)
+  removed signing configuration and reached fresh **unsigned** `Active 2`.
+  Reapplying signed configuration recovered fresh signed quorum without
+  changing the saved payload or checkpoints. Independently enforced downgrade
+  prevention remains open. Abrupt source loss, stale in-flight requests,
   restores that can restart an old writer, skew between published signed
-  releases and with the writer fence enabled, chart rollback that removes
-  signing, recovery without exact bytes, and power-loss continuity remain open.
+  releases and with the writer fence enabled, recovery without exact bytes,
+  and power-loss continuity remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

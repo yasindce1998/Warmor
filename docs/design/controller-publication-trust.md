@@ -373,7 +373,9 @@ exited with status 2 when passed `--controller-publication-trust` because it
 does not recognize that flag. This checks argument rejection only; rolling
 back the chart can remove signing arguments entirely. Do not roll a signed
 installation back to an unsigned chart and treat daemon readiness as evidence
-that signed verification stayed active. Compatibility log SHA-256:
+that signed verification stayed active. See the
+[same-image Helm rollback drill](#local-k3s-helm-rollback-to-unsigned-audit).
+Compatibility log SHA-256:
 `e33ec8085b39f46ad06d743a3cd37f642a2bf8fafcac06e09fbebfac2ecd6943`.
 
 ### Local K3s signed-mode binary rollback refusal
@@ -392,8 +394,8 @@ controller required fresh `Active 2`. Across both replacements, the signed
 ConfigMap UID and exact payload, the writer ledger checksum, and both daemon
 checkpoint checksums stayed unchanged. Cleanup and NTP restoration were
 independently verified. This qualifies image-only rollback refusal with signed
-arguments retained. It does not qualify a chart rollback that removes signing
-configuration or interoperability between two signed-capable releases.
+arguments retained. A Helm rollback that removes signing configuration is a
+separate case, covered below.
 Passing log SHA-256:
 `55396c5bfdbf71464f26ea6f1683b4e5fe12bcd736858b9435ad8b55a15eb458`.
 Frozen harness SHA-256:
@@ -426,6 +428,35 @@ Frozen harness SHA-256:
 `688d927f002f123c3be364fb8d07d85d370194bf2577a279b7fd8682cd8c5b29`.
 Initial log SHA-256:
 `b237e90689edaf377a26025cae49e7161630a46f311445ffc158845d743d8e89`.
+
+### Local K3s Helm rollback to unsigned audit
+
+In a separate two-node `d38cf84` run, the fixture installed an unsigned Helm
+revision, then upgraded it to signed mode. It kept the chart source, daemon
+and controller image IDs, CRD, and policy UID and generation fixed. Both
+modes reached fresh `Active 2`. Rolling back to the actual earlier Helm
+revision removed the signing arguments. After replacing the `OnDelete`
+daemons, the controller and both daemons used the legacy ConfigMap. The Pods
+were Ready and unsigned audit reported fresh `Active 2`. The signed ConfigMap's
+UID and exact payload, the writer ledger, and both daemon checkpoints stayed
+unchanged. Reapplying the signed configuration and replacing the daemons again
+restored fresh signed `Active 2` for the exact saved publication without
+changing the checkpoints. Cleanup and NTP restoration were independently
+verified on both guests.
+
+This demonstrates that Helm can switch acceptance back to unsigned mode even
+when signed checkpoints survive. Fresh receipts and Ready Pods in that mode
+do not mean signature verification or replay protection is active. For an
+installation that requires signing, restrict who can change the controller
+and daemon deployment specs and require signing configuration independently
+of Helm release history. The chart does not supply that external downgrade
+guard. This drill neither qualifies such a guard nor exercises a rollback to
+different chart or binary versions.
+
+Passing log SHA-256:
+`2fed4e92f180e5aa69d562d13cf0e2ff9eb1d1fd8c0c5d6f7dd5f77b2ad5b30d`.
+Frozen harness SHA-256:
+`4a58a0bc4c8d9cb2b5d7102d45ea61cc8c6031461602facf419f4f0c4042acc8`.
 
 ### Local K3s new-node admission during publication
 

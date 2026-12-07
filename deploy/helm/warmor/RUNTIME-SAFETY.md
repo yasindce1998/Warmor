@@ -58,6 +58,13 @@ restricts bind IP; loopback prevents ordinary kubelet HTTP probes from succeedin
 hostNetwork NetworkPolicy enforcement is **CNI-dependent**, not proven by a
 rendered policy. Unsupported admission webhook enablement is rejected.
 
+For signed controller installations, keep signing enabled during rollback.
+An earlier Helm revision can remove signing settings from the controller and
+daemons without changing their images or independent checkpoints. Ready Pods
+and fresh receipts can then describe unsigned audit. If signing is mandatory,
+enforce that requirement independently of Helm release history; the chart does
+not enforce it. See the [two-node rollback drill](../../../docs/design/controller-publication-trust.md#local-k3s-helm-rollback-to-unsigned-audit).
+
 ## Explicit enforcement profile
 
 `values-enforcement.yaml` is an example for disposable isolated nodes ONLY.
