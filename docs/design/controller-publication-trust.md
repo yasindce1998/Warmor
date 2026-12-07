@@ -102,7 +102,7 @@ transition command is implemented.
 
 ## Writer continuity
 
-Keep the single `Recreate` writer until handover has a publication fence.
+Keep a single pinned `Recreate` writer, including during planned handover.
 A separate Kubernetes Lease can coordinate candidates but cannot on its own
 prevent a stale holder's ConfigMap write. Any future handover must advance a
 writer fence using the publication object's own compare-and-swap (or use a
@@ -143,6 +143,8 @@ With the destination writer stopped, the operator changes the writer identity
 on the existing ConfigMap using UID/resourceVersion preconditions. An old
 write can win before the fence changes, so authorize transfer only after that
 change succeeds and the old process is stopped, including its receipt listener.
+Confirm exit on the source host and verify that its ledger lock can be acquired.
+Deleting a Pod object on an unreachable host is not proof that its process exited.
 After the fence commits, writes based on the previous object version conflict;
 the old process must reject subsequent reads with the new identity. Stop on
 object deletion or identity mismatch. This fence orders cooperating writers;
@@ -157,9 +159,11 @@ input; require fresh exact-publication receipts. Keep the retired identity and
 any authority to reuse its credentials outside the Kubernetes restore domain.
 
 The runtime fence is implemented; the operational transfer is not automated.
-A ConfigMap fence can roll back with the datastore. Stop writers and invalidate
-retired access before restoring Kubernetes; do not use the restored marker to
-infer ownership.
+A ConfigMap fence can roll back with the datastore, as can old Deployment and
+RBAC settings. Keep every writer stopped across the restore, including any
+workload resurrected by it, and invalidate retired access before reconnecting
+writers to the API. Recover the authorized assignment from outside the restore
+domain; do not use the restored marker to infer ownership.
 Qualify both write/fence orderings, a paused writer resuming after transfer,
 lost responses, object replacement, and rollback of the fence. An unavailable
 source ledger or trust-era change requires separate operator authorization and

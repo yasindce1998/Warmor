@@ -144,6 +144,17 @@ func TestCheckpointSurvivesRestartAndTrustRetirement(t *testing.T) {
 	if err != nil || recovered.Checkpoint() != second.Checkpoint() || string(recovered.Artifact()) != "artifact" {
 		t.Fatalf("exact rotated artifact was not recoverable: %v, %v", recovered.Checkpoint(), err)
 	}
+	// A greater revision and a known signer are not authority to reset the era.
+	nextEra, err := NewTrustRevision(Trust{Target: target, Era: "next", Keys: map[string]ed25519.PublicKey{"new": newKey}}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InstallTrust(nextEra); !errors.Is(err, ErrTrust) {
+		t.Fatalf("trust rotation changed the durable era: %v", err)
+	}
+	if got, err := s.Recover(retired); err != nil || got.Checkpoint() != floor {
+		t.Fatalf("rejected era change displaced the accepted floor: %+v (%v)", got.Checkpoint(), err)
+	}
 	if _, err := s.InstallTrust(denied); err != nil {
 		t.Fatal(err)
 	}
