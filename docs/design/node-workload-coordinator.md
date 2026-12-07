@@ -164,6 +164,28 @@ action one atomic transaction. A result must still be revalidated/fenced at
 activation/action commit. Unknown is never a verified host task or no-match Pod.
 Selectors must remain disabled/Pending under the main integration's safety gate.
 
+### Qualify the ownership boundary before wiring routing
+
+Start with one pinned runtime, shim, cgroup driver and kernel combination. A
+native task-lifecycle adapter is a candidate for tying an exact runtime ID to
+an init task, but its task events still do not establish exclusive cgroup
+ownership. Record what creates the leaf cgroup, which processes can attach or
+migrate tasks into it, and whether Pods can delegate or share it. Require an
+independently verified, bounded ownership contract; if the runtime cannot supply
+it, leave that stack unsupported. Exercise ordinary child processes, shared or
+delegated cgroups, task replacement, and lifecycle-stream loss or reconnect before
+trusting even an audit-only identity producer.
+
+Test event-time capture separately from action commit. The event must carry
+the token read from its actual cgroup. A delayed evaluator must also lose the
+ability to commit after that token or its selected generation has been retired.
+Exercise both orderings: revocation before an action commit must reject the stale
+action, and commit before revocation must retire its writeback before a successor
+can use it. Apply the check to kernel verdicts and delayed userspace actions;
+a current `View.Lookup` or positive node receipt alone does not establish either
+ordering. Verify actual nonroot outcomes for independently observed selected,
+unrelated and host tasks before making selector status depend on the routing path.
+
 Coordinator tests use test-owned TLS HTTP, Unix fake gRPC servers, and proc/cgroup
 fixtures only. Fixture construction bypasses filesystem-superblock checks
 internally; there is no exported production bypass. The observation test below
