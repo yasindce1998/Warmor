@@ -277,6 +277,24 @@ journal or ledger requires a separately authorized procedure. Repair covers
 one exact reservation on the existing ledger host; it does not provide
 cross-host writer fencing or authorize a new era.
 
+### Local K3s missing-journal repair
+
+The two-node Ubuntu/Flannel fixture used locally built `ca71c71b5d455de72065bd00e790d0b4a09bf24b`
+controller and daemon images. After fresh `Active 2` at sequence 2, the operator
+stopped the writer, removed the accepted-source journal from the ConfigMap, and
+changed its resource version with a metadata edit. The one-shot CLI rejected
+the stale resource version without writing. After the prior receipt deadline
+expired, the CLI restored the exact envelope, WASM, and journal from the pinned
+host's ledger over verified HTTPS. ConfigMap UID, signed ID, sequence, epoch,
+and the on-disk ledger checksum were unchanged; the unrelated annotation was
+preserved. Restarting the writer recovered `Active 2` from fresh pod-bound TLS
+receipts. Fixture cleanup was verified. Log SHA-256:
+`06a961b3a043ba68aa3511e2adf54181fc8a45947f8cdce804daa62395a745cb`.
+
+This run exercised repair against the real API and fresh receipt recovery. The
+abrupt pre-write process exit and ambiguous write response are covered by the
+local fake-API regression. Neither establishes power-loss durability.
+
 ## Experimental Linux audit deployment
 
 Enable `controller.signedPublication` only with compatible daemon and

@@ -60,9 +60,12 @@ Local qualification is called out separately from hosted evidence.
   [unsigned-to-signed migration drill](design/controller-publication-trust.md#local-k3s-unsigned-to-signed-migration)
   preserved policy identity and required explicit enrollment of the existing
   worker before fresh signed quorum. The [same-host writer exclusion drill](design/controller-publication-trust.md#local-k3s-writer-exclusion-on-one-host)
-  rejected a second controller using the live ledger. New-node admission,
-  recovery without the exact bytes, crash/power-loss continuity, and
-  cross-host handover fencing remain open.
+  rejected a second controller using the live ledger. The
+  [missing-journal drill](design/controller-publication-trust.md#local-k3s-missing-journal-repair)
+  rejected a stale API precondition, restored the exact reservation from the
+  ledger and regained fresh quorum after receipt expiry. New-node admission,
+  recovery without the exact bytes, power-loss continuity, and cross-host
+  handover fencing remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
