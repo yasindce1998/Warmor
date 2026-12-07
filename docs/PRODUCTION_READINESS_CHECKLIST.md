@@ -108,7 +108,10 @@ Local qualification is called out separately from hosted evidence.
   releases and with the writer fence enabled, recovery without exact bytes,
   and power-loss continuity remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
-  userspace and kernel routing. Every pod selector still stays `Pending`.
+  userspace and kernel routing. [Two-node observations](design/node-workload-coordinator.md#observe-runtime-placement-on-two-k3s-nodes)
+  matched full container IDs to separate systemd scopes before and after Pod
+  recreation. Exclusive runtime ownership and event-time action fencing are
+  still unverified. Every pod selector stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
   including creation/deletion, identity churn, restarts, API outage and chart/CRD
   upgrades. Cover supported runtimes, CNIs, cgroup drivers and architectures.

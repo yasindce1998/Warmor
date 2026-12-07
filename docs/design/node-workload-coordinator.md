@@ -206,6 +206,37 @@ workloads, and reject unsupported profiles. A scope name is not an ownership
 credential, and `Delegate=true` alone does not say which principals have
 effective access to the cgroup files.
 
+### Observe runtime placement on two K3s nodes
+
+On the pinned fixture with systemd `255.4-1ubuntu8.18`, two containers in the
+same nonroot Pod ran in distinct `cri-containerd-<full ID>.scope` cgroups under
+one Pod slice. The host observer matched each Kubernetes container ID to the
+native containerd task listing, then checked the task PID and start time,
+`/proc` cgroup membership, systemd's `ControlGroup`, and the cgroup inode.
+It repeated the observations after same-name Pod recreation on each node.
+Replacement Pods had new UIDs, full container IDs, and scope paths.
+
+The sampled scopes had `Delegate=yes`; `cgroup.procs`, `cgroup.threads`, and
+`cgroup.subtree_control` were owned by root with mode `0644`. Each sampled
+process ran as UID 65532 with no effective capabilities and a read-only
+cgroup v2 mount rooted at its scope. These observations cover the tested Pod
+profile and live placement only. They do not establish who else can attach
+tasks, behavior under shared or delegated cgroups, or continuity across
+runtime outages. No daemon mounted the runtime socket or routed events by
+workload. The fixture namespace and both guests' fixture cgroups were gone
+after cleanup.
+
+Passing log SHA-256:
+`71845b67e17742464fdb2a71b201c9be13d1ddd0ab09b300e67a3a65d76785f9`.
+Frozen harness SHA-256:
+`2cf8ab6363bb5fcd91da38742b2a7ea87ce844a9624e176c08b946e9a61c19c9`.
+The initial attempt stopped before observation: containerd had registered the
+preloaded image's tag but not the digest-qualified reference. The passing run
+checked that tag's exact OCI index digest on each node and used `Never` pull
+policy.
+
+### Qualify event-time identity and action commit
+
 Test event-time capture separately from action commit. The event must carry
 the token read from its actual cgroup. A delayed evaluator must also lose the
 ability to commit after that token or its selected generation has been retired.
