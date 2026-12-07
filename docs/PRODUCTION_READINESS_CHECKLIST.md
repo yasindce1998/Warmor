@@ -94,10 +94,15 @@ Local qualification is called out separately from hosted evidence.
   approved assignment. Exact publication bytes, the ConfigMap UID and both
   ledgers were unchanged. In a [paused-source drill](design/controller-publication-trust.md#local-k3s-paused-source-fence-refusal),
   the same task resumed after receipt expiry and rejected the new assignment.
-  The destination started only after source exit and ledger transfer. Abrupt
-  source loss, stale in-flight requests, restores that can restart an old
-  writer, skew between signed-capable releases, recovery without the exact
-  bytes, and power-loss continuity remain open.
+  The destination started only after source exit and ledger transfer. A
+  [signed image-skew drill](design/controller-publication-trust.md#local-k3s-skew-between-signed-capable-builds)
+  with local `ca71c71` and `d38cf84` builds kept signing enabled and the optional
+  writer fence disabled. The older writer advanced the publication with mixed
+  daemon versions, and returning to the newer images preserved the exact
+  payload and checkpoints. Abrupt source loss, stale in-flight requests,
+  restores that can restart an old writer, skew between published signed
+  releases and with the writer fence enabled, chart rollback that removes
+  signing, recovery without exact bytes, and power-loss continuity remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

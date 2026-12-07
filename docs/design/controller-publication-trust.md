@@ -399,6 +399,34 @@ Passing log SHA-256:
 Frozen harness SHA-256:
 `456ee4a0b0af4cc34681ff4a9bb12a22916c8e8ed07b5a86e7f53a9fbacc48ed`.
 
+### Local K3s skew between signed-capable builds
+
+On the two-node fixture, the `d38cf84` chart and signed settings stayed in
+place. With `OnDelete`, only the worker daemon moved to `ca71c71` first. The
+controller then moved to `ca71c71`, leaving the server daemon at `d38cf84`.
+Each replacement regained fresh `Active 2` without changing the ConfigMap
+UID, exact payload, or the three checkpoint files. The older writer accepted
+a generation-2 policy edit and advanced sequence 2 to 3 with a new signed ID
+and epoch. Fresh `Active 2` and all three independently read checkpoint floors
+matched the new sequence and publication ID. Restoring the newer binaries
+regained fresh `Active 2` with the sequence-3 payload and all three checkpoints
+unchanged. Fixture cleanup and NTP restoration were independently verified.
+
+Both were local builds with signing retained and the optional writer fence
+disabled: the older writer predates that fence. This covers image skew and
+rollback for this unfenced pair. Skew between published signed releases,
+compatibility with writer fencing enabled, and chart rollback that removes
+signing remain unqualified. The first attempt stopped after the replacement
+worker reported a receipt but before the fixture had waited for the Pod's
+`Ready` condition; the passing run checked both separately.
+
+Passing log SHA-256:
+`5312bb77f4b2d5c52e78442cd8659a5b6881a14cc4c8ecfc12bf03e2f8684d1c`.
+Frozen harness SHA-256:
+`688d927f002f123c3be364fb8d07d85d370194bf2577a279b7fd8682cd8c5b29`.
+Initial log SHA-256:
+`b237e90689edaf377a26025cae49e7161630a46f311445ffc158845d743d8e89`.
+
 ### Local K3s new-node admission during publication
 
 With the exact `ca71c71b5d455de72065bd00e790d0b4a09bf24b` local images, a
