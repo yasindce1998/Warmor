@@ -63,12 +63,15 @@ Local qualification is called out separately from hosted evidence.
   rejected a second controller using the live ledger. The
   [missing-journal drill](design/controller-publication-trust.md#local-k3s-missing-journal-repair)
   rejected a stale API precondition, restored the exact reservation from the
-  ledger and regained fresh quorum after receipt expiry. In the
+  ledger and regained fresh quorum after receipt expiry. A
+  [planned cross-host handover](design/controller-publication-trust.md#local-k3s-planned-writer-handover)
+  rejected a stale write, transferred the exact ledger, and regained fresh
+  quorum before the destination advanced the publication. In the
   [partial new-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-partial-evidence),
   the third node registered, but its unenrolled daemon refused startup and the
   two-node roster no longer reached `Active`. Successful three-node enrollment
   during publication, recovery without the exact bytes, power-loss continuity,
-  and live cross-host writer handover remain open.
+  and datastore rollback across handover remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

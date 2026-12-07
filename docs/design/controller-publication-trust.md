@@ -123,8 +123,8 @@ edit and regained two fresh receipts. The fixture and its host state were
 removed. Log SHA-256:
 `75caefe0ed4e65d30ecf6b6b42b68e940fbcb5af26b4e6538737cdc833b2a451`.
 
-This exercises local exclusion on one shared ledger. Cross-host handover,
-stale in-flight requests and datastore rollback across a handover remain open.
+This exercises local exclusion on one shared ledger. The cross-host drill below
+uses a separate ledger on each host.
 
 ### Experimental controlled writer handover
 
@@ -169,6 +169,29 @@ lost responses, object replacement, and rollback of the fence. An unavailable
 source ledger or trust-era change requires separate operator authorization and
 a recovery design that preserves node replay floors. Keep the pinned single
 `Recreate` writer; the optional fence does not enable automatic failover.
+
+### Local K3s planned writer handover
+
+The two-node Ubuntu/Flannel fixture ran locally built
+`d38cf84a3d233baf7e90b37c9a6e1287cba645b3` images. The operator changed the
+assignment on the existing ConfigMap while the source writer was live. The real
+API returned HTTP 409 to an operator-submitted replacement using the pre-fence
+resource version, and the source writer subsequently rejected the new identity.
+After the source Pod exited, the operator read the ledger under its lock and
+copied the exact record and trust to the destination host.
+
+The destination writer on `warmor-worker` preserved the ConfigMap UID, exact
+envelope, WASM, and journal and regained `Active` with two fresh pod-bound TLS
+receipts. A new audit edit then advanced sequence 2 to 3 with a new epoch under
+the destination identity; the source ledger did not change. The release,
+namespace, CRD, and both hosts' fixture directories were removed and cleanup
+was verified. Log SHA-256:
+`e1678dc6d1d4725bbdffe4324c354f066c83f0acaf6a2aaa2c0f2d721f170145`.
+
+This tested a stale API precondition and an orderly transfer with the complete
+source ledger. A delayed controller request and an ahead reservation at the
+fence boundary are covered by the local fake-API regression. Datastore rollback
+across a handover, abrupt source host loss, and credential fencing remain open.
 
 ## Acceptance evidence
 
