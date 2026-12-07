@@ -73,9 +73,12 @@ Local qualification is called out separately from hosted evidence.
   The [three-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-during-publication)
   advanced the publication before enrollment, admitted only the observed
   receipt source and named Node, then verified fresh `Active 3` and three
-  matching durable checkpoints. Signed version-skew qualification,
-  recovery without the exact bytes, power-loss continuity, and datastore
-  rollback across handover remain open.
+  matching durable checkpoints. In the [signed rollback refusal drill](design/controller-publication-trust.md#local-k3s-signed-mode-binary-rollback-refusal),
+  the released binaries failed to start with the signing flags retained;
+  restoring the compatible images regained fresh quorum for the exact
+  publication. Version skew between signed-capable releases, recovery without
+  the exact bytes, power-loss continuity, and datastore rollback across
+  handover remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,

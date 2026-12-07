@@ -301,6 +301,29 @@ installation back to an unsigned chart and treat daemon readiness as evidence
 that signed verification stayed active. Compatibility log SHA-256:
 `e33ec8085b39f46ad06d743a3cd37f642a2bf8fafcac06e09fbebfac2ecd6943`.
 
+### Local K3s signed-mode binary rollback refusal
+
+In a separate two-node run, the `d38cf84` chart kept signed publication
+enabled while substituting the digest-pinned `v0.4.2` images one at a time.
+With `OnDelete`, only the worker daemon was replaced for the daemon test. The
+released daemon rejected the first signing flag and exited with status 2. The
+policy fell to `Published` with only the remaining daemon counted. Restoring
+the compatible daemon regained fresh `Active 2`.
+
+The released controller likewise exited with status 2 on its first signing
+flag. The last stored `Active 2` status remained visible, but its deadline
+expired while the compatible writer was absent. Restoring the compatible
+controller required fresh `Active 2`. Across both replacements, the signed
+ConfigMap UID and exact payload, the writer ledger checksum, and both daemon
+checkpoint checksums stayed unchanged. Cleanup and NTP restoration were
+independently verified. This qualifies image-only rollback refusal with signed
+arguments retained. It does not qualify a chart rollback that removes signing
+configuration or interoperability between two signed-capable releases.
+Passing log SHA-256:
+`55396c5bfdbf71464f26ea6f1683b4e5fe12bcd736858b9435ad8b55a15eb458`.
+Frozen harness SHA-256:
+`456ee4a0b0af4cc34681ff4a9bb12a22916c8e8ed07b5a86e7f53a9fbacc48ed`.
+
 ### Local K3s new-node admission during publication
 
 With the exact `ca71c71b5d455de72065bd00e790d0b4a09bf24b` local images, a
