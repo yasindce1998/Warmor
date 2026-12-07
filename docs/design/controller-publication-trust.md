@@ -268,19 +268,37 @@ checkpoints was verified. Log SHA-256:
 This covered an existing worker's first signed enrollment during a controlled
 audit migration.
 
-### Local K3s released-binary upgrade: baseline attempt
+### Local K3s upgrade from released v0.4.2
 
 The fixture verified the `v0.4.2` release's attested checksum manifest and
-both image indexes against the tagged commit and release workflow. It pulled
-the published controller and daemon images by digest and installed the
-published chart. The controller compiled and published the audit policy. A
-clock jump split the guests by nearly two hours during the baseline run. TLS
-handshakes failed and the policy remained `Published` with one applied node.
-The run stopped before the upgrade; its readiness probes and partial receipts
-do not qualify the upgrade. Cleanup was independently verified. Log SHA-256:
+both image indexes against the tagged commit and release workflow. It installed
+the published chart with the released controller and daemon images pinned by
+digest. On two K3s nodes, the unsigned audit policy reached `Active` with two
+fresh pod-bound TLS receipts. Upgrading the release to locally built `d38cf84`
+images replaced all three Pods and preserved the CRD, policy and publication
+ConfigMap UIDs and the policy generation. After removing the temporary receipt
+ingress rule used by `v0.4.2`, the replacement Pods reported fresh `Active 2`
+through the new chart's exact-source rules. Signed publication was disabled
+throughout. Fixture cleanup and NTP restoration were independently verified.
+Passing log SHA-256:
+`0954de3535ab2c4bb7c95f9494711b01ff2d9ef2bdd1ec5a2ea2053117962b77`.
+Frozen harness SHA-256:
+`a153a03a91428429cd2eba2d751dde2dfee552c28b83c10b613bc671bf6a7320`.
+
+The initial run stopped before any upgrade after lab clock skew caused TLS
+handshake failures and left only one applied node. Initial log SHA-256:
 `820e63db0c3d43efde92861be443b1f1db1ffe1e20d18ecffe843c697c3c648c`.
 
-### Local K3s new-node admission: partial evidence
+A separate local compatibility check verified the tagged Linux AMD64 archive
+attestation and its embedded daemon checksum. The extracted `v0.4.2` daemon
+exited with status 2 when passed `--controller-publication-trust` because it
+does not recognize that flag. This checks argument rejection only; rolling
+back the chart can remove signing arguments entirely. Do not roll a signed
+installation back to an unsigned chart and treat daemon readiness as evidence
+that signed verification stayed active. Compatibility log SHA-256:
+`e33ec8085b39f46ad06d743a3cd37f642a2bf8fafcac06e09fbebfac2ecd6943`.
+
+### Local K3s new-node admission during publication
 
 With the exact `ca71c71b5d455de72065bd00e790d0b4a09bf24b` local images, a
 third K3s VM registered and became Ready. It had no signed checkpoint, and
@@ -298,6 +316,33 @@ Log SHA-256: `c3bee0a5758265acde1f96346c4444e88e8f9a2dafe85e010ebf5ce56e5475ef`
 (initial observation) and
 `36796b814b40e1a12f47a627fba327fa8e5d7435d2469e77eb198c8f92caeca3`
 (retry through the Service probe).
+
+A subsequent run correlated SYNs on both Flannel interfaces and observed
+`10.42.7.0/32` on the actual receipt Service path. It added only that source
+and named Node access, advanced the publication from sequence 2 to 3 before
+enrollment, and saw `Active` with three applied nodes after enrollment from
+the earlier independent floor. The harness still failed its final freshness
+check and cleaned up before comparing the three durable checkpoints. Treat
+this as partial evidence; the terminal status and a passing checkpoint
+comparison are separate requirements. Log SHA-256:
+`bde5f4b915fa62c334a8679768bda15ce8e8edcab6701cb89832a594f1c30be9`.
+
+The clock-aligned retry with the same `ca71c71` binaries passed. The joiner's
+observed source changed to `10.42.8.0/32`; the fixture attributed it again from
+matching SYNs and added only that address to TCP 9443. The controller's Node
+access was restricted to `get` on the three named nodes. A CA-verifying Service
+probe succeeded after admission. The operator sampled floor 2 from the writer
+ledger before registration, advanced publication to sequence 3 before enrollment,
+and verified that only the two existing nodes counted while the joiner remained
+unenrolled. After enrollment from floor 2, `Active 3` was measured after
+enrollment and before receipt expiry on the pinned writer's clock. The
+ConfigMap UID and all publication bytes stayed unchanged across enrollment, and
+all three host-local checkpoints matched sequence 3 and the same full envelope
+ID. Fixture cleanup and NTP restoration were independently verified. This
+qualifies one K3s/Flannel admission path for node-wide audit. Passing log
+SHA-256: `50cbb0529c213d7705fc0aa56a3f152be7c6f5453fd87ca43b52d5ec55eb04c8`.
+Frozen harness SHA-256:
+`d4c209f7c4538e12055ed7290a7bbbce93b72af7e19f89b7604c47c243878b7f`.
 
 ### Local K3s signed ConfigMap rollback
 

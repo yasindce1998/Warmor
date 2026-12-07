@@ -67,14 +67,15 @@ Local qualification is called out separately from hosted evidence.
   [planned cross-host handover](design/controller-publication-trust.md#local-k3s-planned-writer-handover)
   rejected a stale write, transferred the exact ledger, and regained fresh
   quorum before the destination advanced the publication. A
-  [released-binary baseline attempt](design/controller-publication-trust.md#local-k3s-released-binary-upgrade-baseline-attempt)
-  used the published `v0.4.2` chart and verified image digests, but clock skew
-  prevented two fresh TLS receipts before any upgrade. In the
-  [partial new-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-partial-evidence),
-  the third node registered, but its unenrolled daemon refused startup and the
-  two-node roster no longer reached `Active`. Successful three-node enrollment
-  during publication, recovery without the exact bytes, power-loss continuity,
-  and datastore rollback across handover remain open.
+  [released-binary upgrade](design/controller-publication-trust.md#local-k3s-upgrade-from-released-v042)
+  from published `v0.4.2` to local `d38cf84` reached fresh two-node quorum on
+  both versions and preserved object identities; publication stayed unsigned.
+  The [three-node admission drill](design/controller-publication-trust.md#local-k3s-new-node-admission-during-publication)
+  advanced the publication before enrollment, admitted only the observed
+  receipt source and named Node, then verified fresh `Active 3` and three
+  matching durable checkpoints. Signed version-skew qualification,
+  recovery without the exact bytes, power-loss continuity, and datastore
+  rollback across handover remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. Every pod selector still stays `Pending`.
 - [ ] Prove real multi-node outcomes for selected and unrelated nonroot pods,
