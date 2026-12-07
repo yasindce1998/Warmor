@@ -88,6 +88,18 @@ channel. Then republish approved content and require fresh node outcomes under
 the new identity. The existing unsigned ConfigMap and SQLite recovery procedures
 do not qualify this signed transition.
 
+An authorized era transition needs its own durable record and operator action.
+Bind it to the exact installation and target, the previous era and trust mark,
+and the new era, minimum sequence, and approved trust revision. The publication
+signing key alone must not authorize a transition. Persist the retirement of the
+previous era outside Kubernetes along with the new floor. Require each writer
+and daemon to reject a transition for a different local predecessor or a
+previously retired era; an absent checkpoint is a separate enrollment case.
+Reinstate readiness only after the new publication commits locally, then require
+fresh receipts for that publication. In a staged transition, a node that has
+not installed the new era must not count toward the new era's quorum. No era
+transition command is implemented.
+
 ## Writer continuity
 
 Keep the single `Recreate` writer until handover has a publication fence.
@@ -113,6 +125,42 @@ removed. Log SHA-256:
 
 This exercises local exclusion on one shared ledger. Cross-host handover,
 stale in-flight requests and datastore rollback across a handover remain open.
+
+### Proposed controlled writer handover
+
+Start with a planned handover, where the source ledger is available. Give each
+assignment a unique operator-provisioned writer identity. Require that identity
+on the publication ConfigMap itself. Bind each reconcile to the UID, resource
+version and matching writer identity read before the CR list. Reconcile and
+repair must never adopt a different writer identity from Kubernetes or silently
+create a replacement for a missing fenced ConfigMap. Require a supported
+controller version on both hosts; an older writer does not honor this fence.
+
+With the destination writer stopped, the operator changes the writer identity
+on the existing ConfigMap using UID/resourceVersion preconditions. An old
+write can win before the fence changes, so authorize transfer only after that
+change succeeds and the old process is stopped, including its receipt listener.
+After the fence commits, writes based on the previous object version conflict;
+the old process must reject subsequent reads with the new identity. Stop on
+object deletion or identity mismatch. This fence orders cooperating writers;
+it does not revoke a Kubernetes credential or constrain a compromised writer.
+
+Read the source ledger under its lock after the old process exits and transfer
+the full record, including monotonic trust and any reservation consumed by a
+conflict. The visible ConfigMap is not a substitute for the ledger. A reservation
+ahead of the API needs explicit exact-byte repair under the new fence. Start
+the new writer only after verifying the fence, ledger, and approved desired
+input; require fresh exact-publication receipts. Keep the retired identity and
+any authority to reuse its credentials outside the Kubernetes restore domain.
+
+This is a proposed planned-handover protocol. A ConfigMap fence can roll back
+with the datastore, so stop writers and invalidate retired access before
+restoring Kubernetes; do not use the restored marker to infer ownership.
+Qualify both write/fence orderings, a paused writer resuming after transfer,
+lost responses, object replacement, and rollback of the fence. An unavailable
+source ledger or trust-era change requires separate operator authorization and
+a recovery design that preserves node replay floors. Keep the pinned single
+`Recreate` writer until a qualified protocol is implemented.
 
 ## Acceptance evidence
 
