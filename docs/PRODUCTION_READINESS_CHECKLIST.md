@@ -156,7 +156,9 @@ Local qualification is called out separately from hosted evidence.
   Both AMD64 and ARM64 image smoke tests and fixable HIGH/CRITICAL vulnerability
   scans passed in the [PR Release run at `625fee3`](https://github.com/yasindce1998/Warmor/actions/runs/47840425216).
   The separate [LSM PR workflow](https://github.com/yasindce1998/Warmor/actions/runs/47840424923)
-  passed at that head. These are hosted PR checks, not tag qualification.
+  passed at that head. The Release workflow did not pass overall: the macOS
+  ARM64 build was cancelled before runner assignment. All three tag-only Linux
+  gates and both publishers were skipped.
 - [ ] Validate the new publishing gates on an authorized release tag. The tag
   calls and publishers are intentionally skipped by PR validation.
 - [ ] Configure and verify protected branches and immutable release tags. GitHub
