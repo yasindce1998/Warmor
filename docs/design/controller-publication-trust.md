@@ -237,8 +237,20 @@ checkpoints was verified. Log SHA-256:
 `620569a1db17f1968b945ddee15d264bd2501f3d72e11adda625ede13a0c7349`.
 
 This covered an existing worker's first signed enrollment during a controlled
-audit migration. It leaves new Kubernetes node admission, concurrent policy
-changes during enrollment, and released-binary upgrades open.
+audit migration. Released-binary upgrades remain unqualified.
+
+### Local K3s new-node admission: partial evidence
+
+With the exact `ca71c71b5d455de72065bd00e790d0b4a09bf24b` local images, a
+third K3s VM registered and became Ready. It had no signed checkpoint, and
+its Warmor daemon refused to start. DaemonSet desired count rose to three,
+and the existing two-node receipt roster no longer sustained `Active`; the
+policy reported `Published` without a receipt deadline. The attempts stopped
+before confirming the third node's ingress source and before enrollment. A
+later retry also hit a K3s agent startup timeout. No three-node receipt quorum
+or concurrent publication during enrollment was demonstrated. The run that
+verified the unenrolled daemon refusal and the loss of two-node `Active` has
+log SHA-256 `c3bee0a5758265acde1f96346c4444e88e8f9a2dafe85e010ebf5ce56e5475ef`.
 
 ### Local K3s signed ConfigMap rollback
 
