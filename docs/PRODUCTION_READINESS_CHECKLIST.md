@@ -184,6 +184,13 @@ Local qualification is called out separately from hosted evidence.
   passed at that head. The Release workflow did not pass overall: the macOS
   ARM64 build was cancelled before runner assignment. All three tag-only Linux
   gates and both publishers were skipped.
+- At exact draft head `d0096ff`, [PR Release validation](https://github.com/yasindce1998/Warmor/actions/runs/47863470346)
+  passed with 14 successful jobs, and the three tag-only Linux gates and both
+  publishers skipped. The separate hosted [LSM](https://github.com/yasindce1998/Warmor/actions/runs/47863469817),
+  [standalone daemon](https://github.com/yasindce1998/Warmor/actions/runs/47863469856),
+  [supervised Host](https://github.com/yasindce1998/Warmor/actions/runs/47863469617),
+  CI, Windows, and macOS workflows passed at the same head. This is PR
+  qualification for that commit.
 - [ ] Validate the new publishing gates on an authorized release tag. The tag
   calls and publishers are intentionally skipped by PR validation.
 - [ ] Configure and verify protected branches and immutable release tags. GitHub
