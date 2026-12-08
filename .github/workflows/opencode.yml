@@ -23,6 +23,7 @@ jobs:
       provider: ${{ vars.OPENCODE_PROVIDER }}
       base-url: ${{ vars.OPENCODE_BASE_URL }}
       model: ${{ vars.OPENCODE_MODEL }}
+      fallback-model: ${{ vars.OPENCODE_FALLBACK_MODEL }}
       anthropic-auth: ${{ vars.OPENCODE_ANTHROPIC_AUTH || 'x-api-key' }}
     secrets:
       MODEL_API_KEY: ${{ secrets.OPENCODE_GATEWAY_API_KEY }}
