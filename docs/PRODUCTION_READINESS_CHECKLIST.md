@@ -105,11 +105,14 @@ Local qualification is called out separately from hosted evidence.
   changing the saved payload or checkpoints. In a separate [guarded rollback](design/controller-publication-trust.md#local-k3s-helm-rollback-with-a-signing-argument-guard),
   the API denied both unsigned workload patches. Helm recorded a failed revision
   while the live signed Pods retained the exact publication and fresh quorum.
-  Production downgrade prevention, including restore, remains open. Abrupt
-  source loss, stale in-flight requests,
-  restores that can restart an old writer, skew between published signed
-  releases and with the writer fence enabled, recovery without exact bytes,
-  and power-loss continuity remain open.
+  The [writer VM crash drill](design/controller-publication-trust.md#local-k3s-writer-vm-crash-and-same-disk-recovery)
+  cut power to the worker after sequence 3 reached quorum. Receipts expired
+  while the API stayed up. The writer recovered fresh quorum on the same disk
+  without changing the publication or checkpoints. Production downgrade
+  prevention, restores that can restart an old writer, stale in-flight
+  requests, permanent source loss, skew between published signed releases and
+  with the writer fence enabled, recovery without exact bytes, and power loss
+  during commit or at the storage host remain open.
 - [ ] Wire verified runtime identity and policy selection into event-time
   userspace and kernel routing. [Two-node observations](design/node-workload-coordinator.md#observe-runtime-placement-on-two-k3s-nodes)
   matched full container IDs to separate systemd scopes before and after Pod

@@ -199,8 +199,9 @@ This tested a stale API precondition and an orderly transfer with the complete
 source ledger. The local fake-API regression covers both write/fence orderings:
 a stale writer PUT after the fence changed, with an ahead reservation repaired
 by the destination, and a stale operator fence change after a winning writer
-PUT, which leaves the committed publication and ledger intact. Abrupt source
-host loss and credential fencing remain open.
+PUT, which leaves the committed publication and ledger intact. The worker
+VM crash drill below covers same-disk recovery. Handover after permanent
+source-host loss and credential fencing remain open.
 
 ### Local K3s stale operator fence update
 
@@ -661,6 +662,35 @@ receipts. Fixture cleanup was verified. Log SHA-256:
 This run exercised repair against the real API and fresh receipt recovery. The
 abrupt pre-write process exit and ambiguous write response are covered by the
 local fake-API regression. Neither establishes power-loss durability.
+
+### Local K3s writer VM crash and same-disk recovery
+
+In a separate `d38cf84` drill, the fenced writer ran on the worker guest so
+the K3s API remained on the surviving server. An audit edit advanced the
+publication from sequence 2 to 3. Before the crash, the writer ledger and both
+daemon checkpoints independently matched the sequence and full envelope ID,
+and the controller recorded fresh `Active 2`.
+
+The lab killed the verified worker QEMU process while the writer task was
+running. With the guest off, the API stayed available, the existing receipt
+deadline expired, and the signed ConfigMap stayed unchanged. No destination
+writer started. After booting the same qcow2 disk, a new guest boot ID and
+controller container ID confirmed the restart. The writer kept its original
+assignment and recovered fresh `Active 2`. The complete ConfigMap, including
+UID, resourceVersion, exact envelope, WASM and journal, and all three checkpoint
+checksums were unchanged. Cleanup and NTP restoration were independently
+verified on both guests.
+
+The cut was after confirmed publication and daemon activation, with host
+storage and the API server still running. It did not interrupt a reservation,
+an in-flight API write or an activation commit. It does not qualify permanent
+source-host or disk loss, host-storage power loss, or cross-host failover.
+
+Passing log SHA-256:
+`6439db2b6de959f69c81d7f7d424b35aa10077f04f2c3a583934c895388742bc`.
+Frozen harness and VM helper SHA-256, respectively:
+`e779b8ad74562c0ce07c72adb969f44db28bcc3dea7a2a425fa869773503060e` and
+`d394cb435654da9cab69a829c82f19ca6877436be967481bde06ab110bc0a753`.
 
 ### Local K3s missing writer ledger refusal
 
