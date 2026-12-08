@@ -43,3 +43,6 @@ bin/
 
 # Benchmark output (scripts/bench.sh)
 bench-results/
+
+# Python
+__pycache__/
