@@ -102,8 +102,11 @@ Local qualification is called out separately from hosted evidence.
   payload and checkpoints. A [same-image Helm rollback](design/controller-publication-trust.md#local-k3s-helm-rollback-to-unsigned-audit)
   removed signing configuration and reached fresh **unsigned** `Active 2`.
   Reapplying signed configuration recovered fresh signed quorum without
-  changing the saved payload or checkpoints. Independently enforced downgrade
-  prevention remains open. Abrupt source loss, stale in-flight requests,
+  changing the saved payload or checkpoints. In a separate [guarded rollback](design/controller-publication-trust.md#local-k3s-helm-rollback-with-a-signing-argument-guard),
+  the API denied both unsigned workload patches. Helm recorded a failed revision
+  while the live signed Pods retained the exact publication and fresh quorum.
+  Production downgrade prevention, including restore, remains open. Abrupt
+  source loss, stale in-flight requests,
   restores that can restart an old writer, skew between published signed
   releases and with the writer fence enabled, recovery without exact bytes,
   and power-loss continuity remain open.

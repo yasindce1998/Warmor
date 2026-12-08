@@ -458,6 +458,57 @@ Passing log SHA-256:
 Frozen harness SHA-256:
 `4a58a0bc4c8d9cb2b5d7102d45ea61cc8c6031461602facf419f4f0c4042acc8`.
 
+### Local K3s signing-argument admission check
+
+A separate fixture installed a `ValidatingAdmissionPolicy` and `Deny` binding
+outside the Helm release. The policy matched the named DaemonSet and Deployment
+in the fixture namespace and required pinned signing arguments. The K3s API
+admitted the signed `d38cf84` templates and denied server-side dry-run creates
+and merge-patch updates using the unsigned templates. The persisted workloads
+were inert: the Deployment had zero replicas and the DaemonSet had no matching
+node. The namespace, policy and binding were independently verified absent
+after cleanup. An earlier attempt used a resourceVersion captured on create
+and encountered a conflict with workload status reconciliation before it could
+test update admission.
+
+The rule checks for argument presence on two named workload objects. It does
+not establish which executable runs, validate the trust or state mounts, govern
+other Pod creation paths, or survive deletion or datastore restore by itself.
+It is lab evidence for one guard, not a production downgrade guarantee.
+
+Passing log SHA-256:
+`41e5baef096310cb301423a6be86e05ae1356f49442099d489b8ebe708d1ee58`.
+Frozen harness SHA-256:
+`85940f75c63949bd68a2bc8c1033ab1c08246ebebcecefd846c581babc2cc3e2`.
+
+### Local K3s Helm rollback with a signing-argument guard
+
+The live two-node `d38cf84` fixture reached fresh signed `Active 2` after the
+same-image unsigned-to-signed Helm transition. It then installed the external
+signing-argument guard and confirmed the API denied removing a required flag
+from each workload. `helm rollback` to the actual unsigned revision failed:
+the API denied both workload patches. The controller and daemon Pods kept
+their UIDs, image IDs and signed configuration. The WarmorPolicy UID and
+generation, both ConfigMap UIDs and payloads, and all three independent
+checkpoints were unchanged. The controller recorded fresh signed `Active 2`
+after the attempted rollback. Cleanup and NTP restoration were independently
+verified on both guests.
+
+Helm history still recorded a failed revision and marked the previous signed
+revision superseded. The sampled roles, bindings, service accounts, services,
+and NetworkPolicies were unchanged in this run. An admission denial is not a
+transaction for the Helm release: other charts or revisions can have other
+writes, so verify live objects and quorum separately from Helm history. The
+guard has the same scope and limits as the argument-only check above. A
+production downgrade requirement still needs independently enforced workload
+and trust configuration, including after datastore restore.
+
+Passing log SHA-256:
+`520d1f32a5a42c5d683e4d2fdf34e8dd260a86f8ceb9ae5eefa102f921240a97`.
+Frozen harness and policy helper SHA-256, respectively:
+`f96f4ac9cfeeb0d1be9c0eafad22792eb8dca1fdde15104f1dfba8548adb6974` and
+`ef8196d923ad0657ff064b172db42b7852e80d7ecba1950b70cf1012891ff3b4`.
+
 ### Local K3s new-node admission during publication
 
 With the exact `ca71c71b5d455de72065bd00e790d0b4a09bf24b` local images, a
