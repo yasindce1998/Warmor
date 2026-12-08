@@ -21,7 +21,7 @@ var (
 	receiptManifest = flag.String("receipt-manifest", "", "Mounted activation-manifest.json from the effective policy ConfigMap")
 )
 
-func newNodeReceiptClient(enf *enforcer.Enforcer) (*nodereceipt.Client, error) {
+func newNodeReceiptClient(enf *enforcer.Enforcer, manager *controllerPublicationManager) (*nodereceipt.Client, error) {
 	if err := validateNodeReceiptMode(); err != nil {
 		return nil, err
 	}
@@ -39,7 +39,13 @@ func newNodeReceiptClient(enf *enforcer.Enforcer) (*nodereceipt.Client, error) {
 	if !pool.AppendCertsFromPEM(b) {
 		return nil, fmt.Errorf("invalid receipt controller CA")
 	}
-	return nodereceipt.NewClient(nodereceipt.ClientConfig{URL: *receiptURL, TokenPath: *receiptToken, ManifestPath: *receiptManifest, TLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}, Active: enf.ActiveReceipt})
+	cfg := nodereceipt.ClientConfig{URL: *receiptURL, TokenPath: *receiptToken, TLS: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}}
+	if manager != nil {
+		cfg.SignedActivation = manager.receipt(enf)
+	} else {
+		cfg.ManifestPath, cfg.Active = *receiptManifest, enf.ActiveReceipt
+	}
+	return nodereceipt.NewClient(cfg)
 }
 
 // Run before opening trust stores, TLS clients/listeners, or capture. Controller

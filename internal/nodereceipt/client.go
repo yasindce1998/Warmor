@@ -19,6 +19,9 @@ type ClientConfig struct {
 	URL, TokenPath, ManifestPath string
 	TLS                          *tls.Config
 	Active                       func() (Activation, error)
+	// SignedActivation snapshots the manifest and evaluator identity from
+	// one committed activation. It replaces ManifestPath and Active.
+	SignedActivation func() (Manifest, Activation, error)
 }
 
 // Client is owned by one daemon process/loop. Never persist or reuse its epoch,
@@ -33,8 +36,12 @@ type Client struct {
 
 func NewClient(cfg ClientConfig) (*Client, error) {
 	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || cfg.TokenPath == "" || cfg.ManifestPath == "" || cfg.Active == nil {
-		return nil, fmt.Errorf("receipts require HTTPS origin, token file, mounted manifest and active evaluator callback")
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || cfg.TokenPath == "" {
+		return nil, fmt.Errorf("receipts require HTTPS origin and token file")
+	}
+	if cfg.SignedActivation == nil && (cfg.ManifestPath == "" || cfg.Active == nil) ||
+		cfg.SignedActivation != nil && (cfg.ManifestPath != "" || cfg.Active != nil) {
+		return nil, fmt.Errorf("receipts require exactly one activation source")
 	}
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.TLS != nil {
@@ -85,8 +92,9 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 }
 
 // Report never treats download, file presence or pool preparation as activation.
-// Local mounted manifest must match the controller's challenge AND the actual
-// active runtime identity. Any failure after registration attempts an authenticated
+// The local manifest must match the challenge and the actual active runtime
+// identity. Signed mode uses the committed manifest, not the mounted file.
+// Any failure after registration attempts an authenticated
 // increasing-sequence withdrawal before forgetting the session. If the endpoint
 // cannot be reached/authenticated, earlier evidence is bounded only by expiry.
 func (c *Client) Report(ctx context.Context) (err error) {
@@ -112,24 +120,39 @@ func (c *Client) Report(ctx context.Context) (err error) {
 		}
 		c.challenge, c.sequence = &challenge, 0
 	}
-	f, err := os.Open(c.cfg.ManifestPath)
+	observed, active, err := c.observeActivation()
 	if err != nil {
 		return err
+	}
+	m := c.challenge.Manifest
+	if observed.ID() != m.ID() || !active.matches(m) {
+		return fmt.Errorf("desired manifest is not the active evaluator identity")
+	}
+	c.sequence++
+	return c.post(ctx, "/v1/node-receipts", Receipt{Challenge: c.challenge.Nonce, BootEpoch: c.epoch, Sequence: c.sequence, MeasuredAt: time.Now().UTC(), Manifest: observed, Active: active}, nil)
+}
+
+func (c *Client) observeActivation() (Manifest, Activation, error) {
+	if c.cfg.SignedActivation != nil {
+		manifest, active, err := c.cfg.SignedActivation()
+		if err == nil && manifest.Version != ManifestVersionSigned {
+			err = fmt.Errorf("signed receipts require a committed signed manifest")
+		}
+		return manifest, active, err
+	}
+	f, err := os.Open(c.cfg.ManifestPath)
+	if err != nil {
+		return Manifest{}, Activation{}, err
 	}
 	var mounted Manifest
 	err = json.NewDecoder(io.LimitReader(f, 128<<10)).Decode(&mounted)
 	_ = f.Close()
 	if err != nil {
-		return err
+		return Manifest{}, Activation{}, err
+	}
+	if mounted.Version != ManifestVersionLegacy {
+		return Manifest{}, Activation{}, fmt.Errorf("signed receipt manifests require a committed activation source")
 	}
 	active, err := c.cfg.Active()
-	if err != nil {
-		return err
-	}
-	m := c.challenge.Manifest
-	if mounted.ID() != m.ID() || active.Digest != m.Digest || active.ABI != m.ABI || active.ArtifactCompiler != m.ArtifactCompiler || active.DefaultAction != m.DefaultAction || active.Posture != m.Posture {
-		return fmt.Errorf("mounted desired manifest is not the active evaluator identity")
-	}
-	c.sequence++
-	return c.post(ctx, "/v1/node-receipts", Receipt{Challenge: c.challenge.Nonce, BootEpoch: c.epoch, Sequence: c.sequence, MeasuredAt: time.Now().UTC(), Manifest: mounted, Active: active}, nil)
+	return mounted, active, err
 }

@@ -3,11 +3,13 @@ package deploy_test
 import (
 	"bytes"
 	"errors"
-	"gopkg.in/yaml.v3"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestHelmDefaultsToAudit(t *testing.T) {
@@ -189,5 +191,65 @@ func TestHelmRenderedAgentArgumentsExist(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHelmSignedPublicationSeparatesSignerAndProjection(t *testing.T) {
+	sets := []string{
+		"controller.enabled=true", "controller.signedPublication.enabled=true",
+		"controller.signedPublication.installationID=fixture", "controller.signedPublication.keyID=old",
+		"controller.signedPublication.signingSecretName=fixture-key", "controller.signedPublication.controllerNode=writer",
+		"controller.signedPublication.controllerHostPath=/var/lib/fixture-ledger", "controller.signedPublication.daemonHostPath=/var/lib/fixture-state",
+		"controller.signedPublication.writerIdentity=assignment-a", "controller.signedPublication.configMapUID=fixture-cm-uid",
+		"controller.nodeReceipts.enabled=true", "controller.nodeReceipts.audience=fixture.test",
+		"controller.nodeReceipts.tlsSecretName=receipt-tls", "controller.nodeReceipts.caConfigMapName=receipt-ca",
+		"controller.nodeReceipts.requiredNodes={writer,worker}",
+	}
+	foundFencedRole := false
+	for _, doc := range renderChart(t, sets...) {
+		kind := doc["kind"]
+		if kind == "Role" && object(doc, "metadata")["name"] == "safety-warmor-controller" {
+			for _, item := range contractValue[[]interface{}](t, "rules", doc["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				if fmt.Sprint(rule["resources"]) == "[configmaps]" {
+					if fmt.Sprint(rule["resourceNames"]) != "[safety-warmor-signed-policy]" || fmt.Sprint(rule["verbs"]) != "[get update]" {
+						t.Fatalf("fenced writer permission is too broad: %v", rule)
+					}
+					foundFencedRole = true
+				}
+			}
+		}
+		if kind != "DaemonSet" && kind != "Deployment" {
+			continue
+		}
+		pod := object(doc, "spec", "template", "spec")
+		containers := contractValue[[]interface{}](t, "containers", pod["containers"])
+		c := contractValue[map[string]interface{}](t, "container", containers[0])
+		args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"]))
+		volumes := map[string]map[string]interface{}{}
+		for _, item := range contractValue[[]interface{}](t, "volumes", pod["volumes"]) {
+			v := contractValue[map[string]interface{}](t, "volume", item)
+			volumes[contractValue[string](t, "volume name", v["name"])] = v
+		}
+		if kind == "Deployment" {
+			if !strings.Contains(args, "--publication-writer=assignment-a") || !strings.Contains(args, "--publication-configmap-uid=fixture-cm-uid") {
+				t.Fatalf("missing writer fence: %s", args)
+			}
+			if object(doc, "spec", "strategy")["type"] != "Recreate" || object(pod, "nodeSelector")["kubernetes.io/hostname"] != "writer" || !strings.Contains(args, "--configmap-name safety-warmor-signed-policy") || object(volumes["signing-key"], "secret")["secretName"] != "fixture-key" || object(volumes["signed-ledger"], "hostPath")["type"] != "Directory" {
+				t.Fatalf("wrong signed writer contract: %s / %v", args, volumes)
+			}
+			continue
+		}
+		if volumes["signing-key"] != nil || volumes["signed-ledger"] != nil || volumes["receipt-token"] == nil || volumes["receipt-ca"] == nil || strings.Contains(args, "--receipt-manifest") || strings.Contains(" "+args+" ", " -policy ") || !strings.Contains(args, "--controller-publication-name=safety-warmor-signed-policy") {
+			t.Fatalf("wrong signed daemon contract: %s / %v", args, volumes)
+		}
+		projection := object(volumes["effective-policy"], "configMap")
+		items := contractValue[[]interface{}](t, "projection items", projection["items"])
+		if projection["name"] != "safety-warmor-signed-policy" || len(items) != 2 || contractValue[map[string]interface{}](t, "WASM projection", items[0])["key"] != "policy.wasm" || contractValue[map[string]interface{}](t, "envelope projection", items[1])["key"] != "signed-publication.json" {
+			t.Fatalf("unexpected signed projection: %v", projection)
+		}
+	}
+	if !foundFencedRole {
+		t.Fatal("missing fenced ConfigMap role")
 	}
 }

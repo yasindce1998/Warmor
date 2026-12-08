@@ -63,6 +63,18 @@ policy:
 # this mode.
 controller:
   enabled: false
+  # Experimental node-wide Linux audit mode. Independently provision both
+  # checkpoint directories and their trust files before enabling this mode.
+  signedPublication:
+    enabled: false
+    installationID: ""
+    keyID: ""
+    signingSecretName: "" # private-key.pem, mounted only in the controller
+    controllerNode: "" # exact kubernetes.io/hostname for the single ledger owner
+    controllerHostPath: "" # trust.json and enrolled ledger/ on that node
+    daemonHostPath: "" # trust.json, stable lock and enrolled state/ on every daemon node
+    writerIdentity: "" # operator-approved assignment on an existing, fenced ConfigMap
+    configMapUID: "" # independently confirmed UID of that ConfigMap
   # Disabled until operator provisions controller TLS, daemon CA trust and an
   # explicit complete desired node roster. Self-reports, NOT attestation.
   nodeReceipts:

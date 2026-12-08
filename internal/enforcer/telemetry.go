@@ -23,8 +23,8 @@ func (e *Enforcer) ActivatePolicyTelemetry(path string, commit func() error, ass
 		}
 		return errGenerationTelemetryUnsupported
 	}
-	if e.signedAssignment {
-		return fmt.Errorf("signed assignment mode refuses legacy telemetry activation")
+	if e.signedAssignment || e.controllerMode {
+		return fmt.Errorf("signed activation mode refuses legacy telemetry activation")
 	}
 	if e.generations != nil {
 		return fmt.Errorf("legacy telemetry attribution with atomic generations is unsupported")
@@ -36,7 +36,7 @@ func (e *Enforcer) ActivatePolicyTelemetry(path string, commit func() error, ass
 	if err != nil {
 		return err
 	}
-	return e.activatePolicy(path, nil, commit, &snapshot)
+	return e.activatePolicy(path, nil, commit, &snapshot, nil)
 }
 
 // reportOutcome performs the same denial log, audit metric and telemetry

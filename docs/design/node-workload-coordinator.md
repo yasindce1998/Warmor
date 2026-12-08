@@ -124,8 +124,12 @@ after verification. Freshness bounds do not substitute for event-time evidence.
 * Defaults: 3-second connect budget, 5-second RPC deadlines, 16 MiB receive/
   64 KiB send message limits. Every list/status RPC is bounded by the caller's
   overall 10-second poll budget; no unbounded goroutine-per-container fanout.
-  gRPC reconnect uses capped randomized exponential backoff; the coordinator's
-  failed poll/watch sessions use capped exponential scheduling (1–15 seconds).
+  gRPC reconnect uses capped randomized exponential backoff. A poll rejects a
+  client connection that has dialed more than once, even if `WaitForReady` hid
+  the disconnect and the inventory is unchanged. This retires host evidence
+  before polling again on a new connection. It does not notify the routing path
+  at disconnect time. The coordinator's failed poll/watch sessions use capped
+  exponential scheduling (1–15 seconds).
 * Pod list uses consistent opaque resourceVersion pagination and checks every
   returned node locally. Watch starts from that version with the identical
   node filter. Bookmarks do not renew the entire cache's age. UID-safe deletion,
@@ -163,6 +167,85 @@ activation integration fence work but do not make a userspace lookup and a kerne
 action one atomic transaction. A result must still be revalidated/fenced at
 activation/action commit. Unknown is never a verified host task or no-match Pod.
 Selectors must remain disabled/Pending under the main integration's safety gate.
+
+### Qualify the ownership boundary before wiring routing
+
+Start with one pinned runtime, shim, cgroup driver and kernel combination. A
+native task-lifecycle adapter is a candidate for tying an exact runtime ID to
+an init task, but its task events still do not establish exclusive cgroup
+ownership. Record what creates the leaf cgroup, which processes can attach or
+migrate tasks into it, and whether Pods can delegate or share it. Require an
+independently verified, bounded ownership contract; if the runtime cannot supply
+it, leave that stack unsupported. Exercise ordinary child processes, shared or
+delegated cgroups, task replacement, and lifecycle-stream loss or reconnect before
+trusting even an audit-only identity producer.
+
+The two-node K3s fixture uses containerd `v2.1.5-k3s1`, `io.containerd.runc.v2`
+with runc `1.4.0`, systemd cgroups, and Linux `6.8.0-147-generic`. In that
+[containerd revision](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/container_status.go#L153-L170),
+verbose CRI status takes the PID from the container's stored status. The native
+[task Get path](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/plugins/services/tasks/local.go#L385-L403)
+queries task state, but returns a PID and status, not a process-incarnation
+handle or exclusive cgroup claim. Match exact task and process identity and
+prove cgroup ownership separately before opting in on this stack. Do not
+give the daemon access to the full containerd socket to qualify this path;
+that endpoint also exposes mutating RPCs.
+
+On this pinned stack, [containerd's CRI create path](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/container_create.go#L847-L851)
+uses the sandbox's configured cgroup parent, when present, to generate an OCI
+path for the full container ID. For a systemd slice, its
+[path helper](https://github.com/k3s-io/containerd/blob/e77c15f30e5162d6abab671b0d74ca2243e2916e/internal/cri/server/helpers.go#L439-L447)
+uses `slice:cri-containerd:ID`. The matching runc `1.4.0` source
+[passes the init PID to the cgroup manager before releasing the child](https://github.com/opencontainers/runc/blob/8bd78a9977e604c4d5f67a7415d7b8b8c109cdc4/libcontainer/process_linux.go#L759-L777),
+and its [systemd cgroup manager](https://github.com/opencontainers/runc/blob/8bd78a9977e604c4d5f67a7415d7b8b8c109cdc4/vendor/github.com/opencontainers/cgroups/systemd/v2.go#L294-L329)
+sets `Delegate=true` for scopes. This explains how normal startup places a
+task. It does not establish who can write membership or create and use child
+cgroups on the live installation. Qualification must inspect effective
+delegation and write authority, including OCI hooks and privileged or shared
+workloads, and reject unsupported profiles. A scope name is not an ownership
+credential, and `Delegate=true` alone does not say which principals have
+effective access to the cgroup files.
+
+### Observe runtime placement on two K3s nodes
+
+On the pinned fixture with systemd `255.4-1ubuntu8.18`, two containers in the
+same nonroot Pod ran in distinct `cri-containerd-<full ID>.scope` cgroups under
+one Pod slice. The host observer matched each Kubernetes container ID to the
+native containerd task listing, then checked the task PID and start time,
+`/proc` cgroup membership, systemd's `ControlGroup`, and the cgroup inode.
+It repeated the observations after same-name Pod recreation on each node.
+Replacement Pods had new UIDs, full container IDs, and scope paths.
+
+The sampled scopes had `Delegate=yes`; `cgroup.procs`, `cgroup.threads`, and
+`cgroup.subtree_control` were owned by root with mode `0644`. Each sampled
+process ran as UID 65532 with no effective capabilities and a read-only
+cgroup v2 mount rooted at its scope. These observations cover the tested Pod
+profile and live placement only. They do not establish who else can attach
+tasks, behavior under shared or delegated cgroups, or continuity across
+runtime outages. No daemon mounted the runtime socket or routed events by
+workload. The fixture namespace and both guests' fixture cgroups were gone
+after cleanup.
+
+Passing log SHA-256:
+`71845b67e17742464fdb2a71b201c9be13d1ddd0ab09b300e67a3a65d76785f9`.
+Frozen harness SHA-256:
+`2cf8ab6363bb5fcd91da38742b2a7ea87ce844a9624e176c08b946e9a61c19c9`.
+The initial attempt stopped before observation: containerd had registered the
+preloaded image's tag but not the digest-qualified reference. The passing run
+checked that tag's exact OCI index digest on each node and used `Never` pull
+policy.
+
+### Qualify event-time identity and action commit
+
+Test event-time capture separately from action commit. The event must carry
+the token read from its actual cgroup. A delayed evaluator must also lose the
+ability to commit after that token or its selected generation has been retired.
+Exercise both orderings: revocation before an action commit must reject the stale
+action, and commit before revocation must retire its writeback before a successor
+can use it. Apply the check to kernel verdicts and delayed userspace actions;
+a current `View.Lookup` or positive node receipt alone does not establish either
+ordering. Verify actual nonroot outcomes for independently observed selected,
+unrelated and host tasks before making selector status depend on the routing path.
 
 Coordinator tests use test-owned TLS HTTP, Unix fake gRPC servers, and proc/cgroup
 fixtures only. Fixture construction bypasses filesystem-superblock checks

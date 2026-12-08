@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yasindce1998/warmor/internal/workload"
@@ -117,10 +118,11 @@ func DefaultUnixRuntimeConfig(path string, uid uint32, resolver PIDResolver, ver
 }
 
 type UnixRuntime struct {
-	cfg    UnixRuntimeConfig
-	mu     sync.Mutex
-	conn   *grpc.ClientConn
-	closed bool
+	cfg        UnixRuntimeConfig
+	mu         sync.Mutex
+	conn       *grpc.ClientConn
+	transports *atomic.Uint64 // count authorized dials on this ClientConn
+	closed     bool
 }
 
 func NewUnixRuntime(cfg UnixRuntimeConfig) (*UnixRuntime, error) {
@@ -173,7 +175,8 @@ func (r *UnixRuntime) dial(ctx context.Context) (net.Conn, error) {
 
 // Poll serializes calls, bounds every RPC, checks CRI v1 availability with real
 // inventory methods, and drops failed connections. gRPC reconnect attempts use
-// bounded backoff and repeat endpoint/peer authorization on every dial.
+// bounded backoff and repeat endpoint/peer authorization on every dial. Even a
+// successful automatic reconnect invalidates the previous lifetime evidence.
 func (r *UnixRuntime) Poll(ctx context.Context) (inv workload.Inventory, bindings []workload.Binding, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -183,13 +186,21 @@ func (r *UnixRuntime) Poll(ctx context.Context) (inv workload.Inventory, binding
 	ctx, cancelPoll := context.WithTimeout(ctx, r.cfg.PollTimeout)
 	defer cancelPoll()
 	if r.conn == nil {
+		transports := new(atomic.Uint64)
 		r.conn, err = grpc.NewClient("passthrough:///authorized-cri", grpc.WithTransportCredentials(insecure.NewCredentials()),
-			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.dial(ctx) }),
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+				conn, err := r.dial(ctx)
+				if err == nil {
+					transports.Add(1)
+				}
+				return conn, err
+			}),
 			grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 2, Jitter: 0.2, MaxDelay: 3 * time.Second}, MinConnectTimeout: r.cfg.ConnectTimeout}),
 			grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(r.cfg.MaxMessageBytes), grpc.MaxCallSendMsgSize(64<<10)))
 		if err != nil {
 			return inv, nil, err
 		}
+		r.transports = transports
 	}
 	defer func() {
 		if err != nil {
@@ -197,6 +208,7 @@ func (r *UnixRuntime) Poll(ctx context.Context) (inv workload.Inventory, binding
 			_, _ = r.cfg.Verifier.Verify(ctx, nil)
 			r.conn.Close()
 			r.conn = nil
+			r.transports = nil
 		}
 	}()
 	client := runtimeapi.NewRuntimeServiceClient(r.conn)
@@ -263,6 +275,11 @@ func (r *UnixRuntime) Poll(ctx context.Context) (inv workload.Inventory, binding
 			return workload.Inventory{}, nil, errors.New("runtime PID claim changed during host verification")
 		}
 	}
+	// WaitForReady can hide a reconnect. Never publish a poll on a connection
+	// that has dialed more than once, even when all RPCs returned success.
+	if r.transports.Load() != 1 {
+		return workload.Inventory{}, nil, errors.New("runtime transport changed; retiring identity evidence")
+	}
 	return inv, bindings, nil
 }
 
@@ -277,6 +294,7 @@ func (r *UnixRuntime) Close() error {
 	if r.conn != nil {
 		err = r.conn.Close()
 		r.conn = nil
+		r.transports = nil
 	}
 	return errors.Join(err, r.cfg.Verifier.Close())
 }

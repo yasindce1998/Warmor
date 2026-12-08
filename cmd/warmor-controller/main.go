@@ -51,9 +51,12 @@ func main() {
 	}
 	defer stop()
 
+	if err := validateSigningFlags(); err != nil {
+		log.Fatal(err)
+	}
 	cfg := loadConfig()
-	if *receiptsEnabled && (!strings.HasPrefix(cfg.BaseURL, "https://") || (cfg.TLS != nil && cfg.TLS.InsecureSkipVerify)) {
-		log.Fatal("node receipts require a verified HTTPS Kubernetes API connection")
+	if (*receiptsEnabled || signingConfigured()) && (!strings.HasPrefix(cfg.BaseURL, "https://") || (cfg.TLS != nil && cfg.TLS.InsecureSkipVerify)) {
+		log.Fatal("node receipts and signed publication require a verified HTTPS Kubernetes API connection")
 	}
 
 	// Resolve namespace defaults before overriding with the all flag.
@@ -77,6 +80,7 @@ func main() {
 		Namespace:          targetNamespace,
 		ConfigMapNamespace: cmNamespace,
 		ConfigMapName:      *configMapName,
+		PublicationFence:   configuredPublicationFence(),
 		PolicyName:         *policyName,
 		DefaultPolicyPath:  *defaultPolicyPath,
 		CacheDir:           *cacheDir,
@@ -85,6 +89,26 @@ func main() {
 	}
 	api := kube.New(cfg)
 	ctl := controller.New(api, opts)
+	if *repairID != "" {
+		repairCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		err := repairPublication(repairCtx, ctl, opts)
+		cancel()
+		if err != nil {
+			log.Fatalf("repair publication: %v", err)
+		}
+		return
+	}
+	if signingConfigured() {
+		closeSigning, err := configureSigning(ctl, opts)
+		if err != nil {
+			log.Fatalf("configure publication signing: %v", err)
+		}
+		defer closeSigning()
+		if *signingEnroll != 0 {
+			log.Print("Controller publication ledger enrolled")
+			return
+		}
+	}
 	receiptServer, err := startReceipts(ctl, api, stop)
 	if err != nil {
 		log.Fatalf("node receipts: %v", err)

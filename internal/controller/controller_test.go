@@ -27,6 +27,7 @@ type fakeAPI struct {
 	statusPUTs          map[string]int
 	configMapPUTs       int
 	configMapWriteError int
+	configMapReplyError int // the write succeeds, but the client sees an error
 	conflicts           int
 	afterPolicyList     func()
 }
@@ -159,6 +160,7 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 				return
 			}
 			f.rv++
+			cm.Metadata.UID = fmt.Sprintf("configmap-%d", f.rv)
 			cm.Metadata.ResourceVersion = fmt.Sprint(f.rv)
 			f.configMaps[key] = &cm
 			writeJSON(w, cm)
@@ -182,10 +184,18 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 					w.WriteHeader(http.StatusConflict)
 					return
 				}
+				if body.Metadata.UID != cm.Metadata.UID {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					return
+				}
 				f.configMapPUTs++
 				f.rv++
 				body.Metadata.ResourceVersion = fmt.Sprint(f.rv)
 				f.configMaps[key] = &body
+				if f.configMapReplyError != 0 {
+					w.WriteHeader(f.configMapReplyError)
+					return
+				}
 				writeJSON(w, &body)
 			default:
 				t.Errorf("unexpected configmap method %s", r.Method)

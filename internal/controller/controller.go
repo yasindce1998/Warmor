@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yasindce1998/warmor/internal/compiler"
+	"github.com/yasindce1998/warmor/internal/crypto/publication"
 	"github.com/yasindce1998/warmor/internal/kube"
 	"github.com/yasindce1998/warmor/internal/nodereceipt"
 	"github.com/yasindce1998/warmor/internal/policybuild"
@@ -32,6 +33,7 @@ const (
 	AnnotationPolicySHA = "warmor.io/policy-sha256"
 	AnnotationSources   = "warmor.io/sources"
 	AnnotationCompiler  = "warmor.io/compiler-version"
+	AnnotationWriter    = "warmor.io/publication-writer"
 )
 
 // Options configures the controller.
@@ -44,6 +46,9 @@ type Options struct {
 	// effective policy is synced into.
 	ConfigMapNamespace string
 	ConfigMapName      string
+	// PublicationFence is independently provisioned for an existing signed
+	// ConfigMap during a controlled writer handover.
+	PublicationFence PublicationFence
 	// PolicyName is the name of the merged effective policy.
 	PolicyName string
 	// DefaultPolicyPath is a compiled .wasm synced verbatim while no
@@ -70,8 +75,9 @@ type Controller struct {
 	operations               operations
 	receipts                 *nodereceipt.Server // enabled once before Run/serving
 	receiptPosture           nodereceipt.Posture
-	publicationABI           uint32 // reconcile-owned
-	publicationDefaultAction string // expected compiler-7 build declaration
+	signing                  *publicationSigner // enabled once before Run/serving
+	publicationABI           uint32             // reconcile-owned
+	publicationDefaultAction string             // expected compiler-7 build declaration
 }
 
 // New builds a controller.
@@ -322,6 +328,11 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 			c.publicationFailure(items, statuses, stage, err)
 		}
 	}()
+	signed, err := c.authenticatedPublication(existing)
+	if err != nil {
+		stage = "SnapshotUnavailable"
+		return err
+	}
 	previous, err := c.readSnapshot(existing)
 	if err != nil {
 		stage = "SnapshotUnavailable"
@@ -359,6 +370,9 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 		if old, found := previous[key]; found {
 			status.AcceptedGeneration = old.Generation
 			status.PublishedDigest = existing.Metadata.Annotations[AnnotationArtifactSHA]
+			if c.signing != nil {
+				status.PublishedDigest = signed.ArtifactDigest
+			}
 		}
 	}
 	// Only present UIDs survive. Explicit deletion of the final source
@@ -407,7 +421,12 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 		compile = func() ([]byte, error) {
 			buildCtx, cancel := context.WithTimeout(ctx, c.opts.CompileTimeout)
 			defer cancel()
-			return compilePolicy(buildCtx, parsed, yamlBytes, c.opts.CacheDir)
+			cacheDir := c.opts.CacheDir
+			if c.signing != nil {
+				// An unsigned disk-cache hit is not a trusted compiler output.
+				cacheDir = ""
+			}
+			return compilePolicy(buildCtx, parsed, yamlBytes, cacheDir)
 		}
 	}
 	for _, status := range statuses {
@@ -415,15 +434,13 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 			status.DesiredRevision = revision
 		}
 	}
-	// Hash the actual bytes, not just source annotations. This is an integrity
-	// checksum, not authentication against an authorized ConfigMap writer.
 	var wasm []byte
-	if existing != nil && existing.Metadata.Annotations[AnnotationPolicySHA] == revision &&
-		existing.Metadata.Annotations[AnnotationCompiler] == compilerIdentity &&
-		len(existing.BinaryData[PolicyDataKey]) > 0 &&
-		digest(existing.BinaryData[PolicyDataKey]) == existing.Metadata.Annotations[AnnotationArtifactSHA] {
+	switch {
+	case c.signing != nil && signed.Revision == revision && signed.Compiler == compilerIdentity:
+		wasm = existing.BinaryData[PolicyDataKey] // verified exact bytes above
+	case c.signing == nil && matchesUnsignedArtifact(existing, revision):
 		wasm = existing.BinaryData[PolicyDataKey]
-	} else {
+	default:
 		wasm, err = compile()
 		if err != nil {
 			return err
@@ -468,6 +485,13 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 		}
 	}
 	return nil
+}
+
+// Legacy annotations provide integrity checks, not authentication.
+func matchesUnsignedArtifact(cm *ConfigMap, revision string) bool {
+	return cm != nil && cm.Metadata.Annotations[AnnotationPolicySHA] == revision &&
+		cm.Metadata.Annotations[AnnotationCompiler] == compilerIdentity && len(cm.BinaryData[PolicyDataKey]) > 0 &&
+		digest(cm.BinaryData[PolicyDataKey]) == cm.Metadata.Annotations[AnnotationArtifactSHA]
 }
 
 // classify validates desired syntax, not compilation, publication or activation.
@@ -581,6 +605,9 @@ func (c *Controller) readConfigMap(ctx context.Context) (*ConfigMap, error) {
 	var existing ConfigMap
 	err := c.kube.Get(ctx, configMapPath(c.opts.ConfigMapNamespace, c.opts.ConfigMapName), &existing)
 	if kube.IsNotFound(err) {
+		if c.opts.PublicationFence.required() {
+			return nil, ErrPublicationFence
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -588,6 +615,9 @@ func (c *Controller) readConfigMap(ctx context.Context) (*ConfigMap, error) {
 	}
 	if existing.Metadata.Labels["app.kubernetes.io/managed-by"] != "warmor-controller" {
 		return nil, fmt.Errorf("refusing to overwrite ConfigMap not managed by warmor-controller")
+	}
+	if err := c.opts.PublicationFence.check(&existing); err != nil {
+		return nil, err
 	}
 	return &existing, nil
 }
@@ -620,12 +650,19 @@ func (c *Controller) syncConfigMap(ctx context.Context, existing *ConfigMap, was
 		BinaryData: map[string][]byte{PolicyDataKey: wasm},
 		Data:       map[string]string{SnapshotDataKey: snapshot},
 	}
-	if c.receipts != nil {
+	var reservation publication.Verified
+	if c.signing != nil {
+		var err error
+		reservation, err = c.signConfigMap(ctx, existing, desired)
+		if err != nil {
+			return false, err
+		}
+	} else if c.receipts != nil {
 		var accepted sourceSnapshot
 		if err := json.Unmarshal([]byte(snapshot), &accepted); err != nil {
 			return false, err
 		}
-		manifest := nodereceipt.Manifest{Version: 1, Revision: hash, Digest: digest(wasm), SnapshotDigest: digest([]byte(snapshot)), Compiler: compilerIdentity, ABI: c.publicationABI, Posture: c.receiptPosture}
+		manifest := nodereceipt.Manifest{Version: nodereceipt.ManifestVersionLegacy, Revision: hash, Digest: digest(wasm), SnapshotDigest: digest([]byte(snapshot)), Compiler: compilerIdentity, ABI: c.publicationABI, Posture: c.receiptPosture}
 		metadata, metadataErr := policybuild.Read(wasm)
 		if len(accepted.Sources) > 0 && (metadataErr != nil || metadata == nil || metadata.Compiler != compiler.Identity || metadata.DefaultAction != c.publicationDefaultAction) {
 			return false, fmt.Errorf("receipt publication requires current artifact build metadata")
@@ -677,7 +714,7 @@ func (c *Controller) syncConfigMap(ctx context.Context, existing *ConfigMap, was
 		return false, fmt.Errorf("artifact and accepted sources exceed %d-byte ConfigMap budget", maxConfigMapBytes)
 	}
 	if existing != nil {
-		matches := string(existing.BinaryData[PolicyDataKey]) == string(wasm) && existing.Data[SnapshotDataKey] == snapshot && existing.Data[nodereceipt.ManifestDataKey] == desired.Data[nodereceipt.ManifestDataKey]
+		matches := string(existing.BinaryData[PolicyDataKey]) == string(wasm) && existing.Data[SnapshotDataKey] == snapshot && existing.Data[nodereceipt.ManifestDataKey] == desired.Data[nodereceipt.ManifestDataKey] && existing.Data[publication.DataKey] == desired.Data[publication.DataKey]
 		for key, value := range annotations {
 			matches = matches && existing.Metadata.Annotations[key] == value
 		}
@@ -697,11 +734,17 @@ func (c *Controller) syncConfigMap(ctx context.Context, existing *ConfigMap, was
 		}
 		desired.Metadata = metadata
 		desired.Metadata.ResourceVersion = existing.Metadata.ResourceVersion
+		if err := c.reserveSignedPublication(reservation); err != nil {
+			return false, err
+		}
 		if err := c.kube.Update(ctx, configMapPath(c.opts.ConfigMapNamespace, c.opts.ConfigMapName), desired, nil); err != nil {
 			return false, fmt.Errorf("update ConfigMap: %w", err)
 		}
 		log.Printf("✓ Effective policy updated (%s, %d bytes)", hash, len(wasm))
 		return true, nil
+	}
+	if err := c.reserveSignedPublication(reservation); err != nil {
+		return false, err
 	}
 	if err := c.kube.Create(ctx, configMapsPath(c.opts.ConfigMapNamespace), desired, nil); err != nil {
 		return false, fmt.Errorf("create ConfigMap: %w", err)

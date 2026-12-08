@@ -321,6 +321,20 @@ backup contains cluster credentials and policy data; do not publish it with
 the test evidence. Workload enforcement and separate fleet-server recovery
 require their own evidence.
 
+### Replacement K3s lab: receipt transport (2026-12-04)
+
+With the same `1230b4c` images and K3s/Flannel stack on two replacement VMs,
+the controller was scheduled on each node in turn. Packet capture on the
+destination node's `flannel.1` observed inbound receipt connections to TCP 9443
+from `10.42.0.0/32` and `10.42.1.0/32`, respectively for traffic originating
+on the server and worker. With only those hosts added to the chart's receipt
+allowlist, NetworkPolicy, TLS verification and pod-bound TokenReview remained
+enabled and the audit fixture reached `Active` with two fresh node receipts.
+The test release, namespace and CRD were removed. Log SHA-256:
+`cd992cd1117f854792afcd757e5d582c5492f16decd296ea94625547a64a8cc3`.
+This confirms the transport on these two nodes; it does not qualify workload
+isolation or expand the supported CNI matrix.
+
 ### Unit and integration coverage
 
 Tests use owned fake HTTPS Kubernetes servers and real REST TokenReview/GET

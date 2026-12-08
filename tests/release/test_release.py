@@ -293,7 +293,7 @@ class WorkflowTests(unittest.TestCase):
         dockerfile = (ROOT / "deploy/Dockerfile").read_text()
         rust_base = dockerfile.split(" AS rust-base\n", 1)[1].split("\nFROM ", 1)[0]
         self.assertIn("--no-install-recommends --only-upgrade --no-remove", rust_base)
-        for package, version in (("linux-libc-dev", "6.12.118-1"),
+        for package, version in (("linux-libc-dev", "6.12.121-1"),
                                  ("zlib1g", "1:1.3.dfsg+really1.3.1-1+deb13u1"),
                                  ("libzstd1", "1.5.7+dfsg-1+deb13u1"),
                                  ("libssl3t64", "3.5.10-1~deb13u1"),

@@ -21,6 +21,7 @@ import (
 	"github.com/yasindce1998/warmor/internal/compiler"
 	"github.com/yasindce1998/warmor/internal/container"
 	"github.com/yasindce1998/warmor/internal/crypto/assignment"
+	"github.com/yasindce1998/warmor/internal/crypto/publication"
 	"github.com/yasindce1998/warmor/internal/drift"
 	"github.com/yasindce1998/warmor/internal/escape"
 	"github.com/yasindce1998/warmor/internal/generationvm"
@@ -174,6 +175,9 @@ type Enforcer struct {
 	requireLSM       bool
 	lsmEnforce       bool                   // requested LSM enforcement mode, separate from loaded hook capability
 	activation       nodereceipt.Activation // guarded by activationMu; committed pool only
+	controllerMode   bool
+	controllerPolicy nodereceipt.Manifest // guarded by activationMu
+	controllerFault  atomic.Bool
 	pool             *wasm.Pool
 	cache            *cache.DecisionCache
 	actionHandler    *ActionHandler
@@ -238,6 +242,10 @@ var newPlatform = platform.New
 
 // New creates a new enforcer instance with Phase 2 features
 func New(ctx context.Context, policyPath string, opts *Options) (*Enforcer, error) {
+	return newEnforcer(ctx, policyPath, opts, nil)
+}
+
+func newEnforcer(ctx context.Context, policyPath string, opts *Options, signed *controllerActivation) (*Enforcer, error) {
 	if opts == nil {
 		opts = &Options{}
 	}
@@ -245,6 +253,11 @@ func New(ctx context.Context, policyPath string, opts *Options) (*Enforcer, erro
 	// dry runs, including independent integrity enforcement. Copy options
 	// so the caller's requested posture remains unchanged.
 	effective := *opts
+	if signed != nil && (!effective.AuditMode || effective.AtomicGenerations || effective.SupervisedBackend != nil ||
+		effective.PolicyVerifyKey != nil || effective.SignedAssignment != nil || effective.ExpectedAssignment != nil ||
+		effective.DefaultDeny || effective.Telemetry != nil || effective.LearningMode) {
+		return nil, errors.New("signed controller activation currently supports only node-wide in-process audit mode")
+	}
 	if effective.SignedAssignment != nil && effective.ExpectedAssignment != nil {
 		return nil, errors.New("specify only SignedAssignment or ExpectedAssignment, not both")
 	}
@@ -346,7 +359,9 @@ func New(ctx context.Context, policyPath string, opts *Options) (*Enforcer, erro
 	// Verify the policy signature before acquiring any platform resource, so
 	// an unsigned or tampered policy never gets as far as loading BPF.
 	var verifiedPolicy []byte
-	if opts.PolicyVerifyKey != nil && supervisor == nil {
+	if signed != nil {
+		verifiedPolicy = signed.verified.Artifact()
+	} else if opts.PolicyVerifyKey != nil && supervisor == nil {
 		data, err := ReadVerifiedPolicy(policyPath, opts.PolicyVerifyKey)
 		if err != nil {
 			return nil, fmt.Errorf("verify policy: %w", err)
@@ -607,6 +622,13 @@ func New(ctx context.Context, policyPath string, opts *Options) (*Enforcer, erro
 		cancel:            cancel,
 	}
 	backend = nil // e now owns the complete backend lifetime
+	e.controllerMode = signed != nil
+	if signed != nil {
+		if err := checkControllerPublication(evaluator, signed.manifest); err != nil {
+			_ = e.Close()
+			return nil, err
+		}
+	}
 	if opts.ExpectedAssignment != nil {
 		if opts.SignedAssignment != nil && opts.SignedAssignment.Posture.Mode == "enforce" && !caps.Enforcement {
 			_ = e.Close()
@@ -652,6 +674,13 @@ func New(ctx context.Context, policyPath string, opts *Options) (*Enforcer, erro
 		return nil, fmt.Errorf("activate kernel default-deny: %w", activationErr)
 	}
 	e.activation = e.captureActivation()
+	if signed != nil {
+		if err := signed.commit(); err != nil {
+			_ = e.Close()
+			return nil, err
+		}
+		e.setControllerActivation(signed.manifest)
+	}
 
 	return e, nil
 }
@@ -1622,13 +1651,16 @@ func (e *Enforcer) ReloadPolicy() error {
 // misses may allow during rebuild and rollback errors mean degraded enforcement.
 // See docs/design/generation-activation.md before implementing a backend adapter.
 func (e *Enforcer) ActivatePolicy(path string, durableCommit func() error) error {
+	if e.controllerMode {
+		return errors.New("signed controller mode refuses generic reload/activation")
+	}
 	if e.signedAssignment {
 		return errors.New("signed assignment mode refuses generic reload/activation")
 	}
-	return e.activatePolicy(path, nil, durableCommit, nil)
+	return e.activatePolicy(path, nil, durableCommit, nil, nil)
 }
 
-func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, durableCommit func() error, snapshot *telemetry.Snapshot) error {
+func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, durableCommit func() error, snapshot *telemetry.Snapshot, signed *controllerActivation) error {
 	e.activationMu.Lock()
 	defer e.activationMu.Unlock()
 	e.eventMu.RLock()
@@ -1639,6 +1671,9 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 	}
 	if err := e.ctx.Err(); err != nil {
 		return err
+	}
+	if e.controllerFault.Load() {
+		return publication.ErrIndeterminate
 	}
 	if e.generations != nil {
 		if expected != nil || e.signedAssignment {
@@ -1655,7 +1690,11 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 	e.logger.LogInfo(fmt.Sprintf("Reloading policy from: %s", path))
 
 	pid := policyID(e.policyPath)
-	newBackend, err := e.candidateBackend(path, nil)
+	var data []byte
+	if signed != nil {
+		data = signed.verified.Artifact()
+	}
+	newBackend, err := e.candidateBackend(path, data)
 	metrics.RecordPolicyLoad(pid, err)
 	if err != nil {
 		return err
@@ -1673,6 +1712,11 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 			return err
 		}
 	}
+	if signed != nil {
+		if err := checkControllerPublication(newEvaluator, signed.manifest); err != nil {
+			return err
+		}
+	}
 
 	e.eventMu.Lock()
 	defer e.eventMu.Unlock()
@@ -1685,8 +1729,15 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 		// Dynamic cached kernel entries cannot be restored transactionally.
 		restoreErr := e.prepareKernel(e.evaluator)
 		e.decisionMu.Unlock()
+		if signed != nil && (restoreErr != nil || errors.Is(err, publication.ErrIndeterminate)) {
+			e.controllerFault.Store(true)
+			e.activation = nodereceipt.Activation{}
+		}
 		if restoreErr != nil {
 			e.activation = nodereceipt.Activation{} // kernel state is no longer acknowledged
+			if signed != nil {
+				return fmt.Errorf("%w: activation and kernel rollback failed: %w", publication.ErrIndeterminate, errors.Join(err, restoreErr))
+			}
 			return fmt.Errorf("activation failed: %w; kernel rollback failed (enforcement degraded): %v", err, restoreErr)
 		}
 		return fmt.Errorf("activation failed (previous userspace policy retained): %w", err)
@@ -1705,6 +1756,9 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 	// fleet telemetry snapshot/revision supplied by the caller. Publish both
 	// under the same drain/activation locks before admitting new events.
 	e.activation = e.captureActivation()
+	if signed != nil {
+		e.setControllerActivation(signed.manifest)
+	}
 	if e.telemetry != nil {
 		if snapshot == nil {
 			e.telemetry.Seal()

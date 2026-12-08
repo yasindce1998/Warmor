@@ -76,6 +76,14 @@ Create the name of the priority class to use
 {{- end -}}
 {{- end -}}
 
+{{- define "warmor.effectivePolicyName" -}}
+{{- if .Values.controller.signedPublication.enabled -}}
+{{- printf "%s-signed-policy" (include "warmor.fullname" .) -}}
+{{- else -}}
+{{- printf "%s-effective-policy" (include "warmor.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "warmor.validate" -}}
 {{- if hasKey .Values.policy "yaml" -}}
 {{- fail "policy.yaml is ignored by this chart: compile a binary and use policy.existingConfigMap (or make deploy-audit DRY_RUN=true)" -}}
@@ -97,6 +105,33 @@ Create the name of the priority class to use
 {{- end -}}
 {{- if and .Values.controller.enabled .Values.policy.existingConfigMap -}}
 {{- fail "controller.enabled and policy.existingConfigMap are mutually exclusive" -}}
+{{- end -}}
+{{- with .Values.controller.signedPublication -}}
+{{- if and (or .writerIdentity .configMapUID) (not (and .enabled .writerIdentity .configMapUID)) -}}
+{{- fail "publication writer fence requires signedPublication enabled, writerIdentity and configMapUID" -}}
+{{- end -}}
+{{- if .enabled -}}
+{{- if or (not $.Values.controller.enabled) (not $.Values.daemon.auditMode) -}}
+{{- fail "signedPublication requires controller.enabled and daemon.auditMode" -}}
+{{- end -}}
+{{- if $.Values.controller.extraArgs -}}
+{{- fail "signedPublication does not allow controller.extraArgs to override the publication contract" -}}
+{{- end -}}
+{{- if or (empty .installationID) (empty .keyID) (empty .signingSecretName) (empty .controllerNode) (empty .controllerHostPath) (empty .daemonHostPath) -}}
+{{- fail "signedPublication requires an installation ID, signing Secret/key ID, pinned controller node and independent controller/daemon host paths" -}}
+{{- end -}}
+{{- range list .controllerHostPath .daemonHostPath -}}
+{{- if or (not (hasPrefix "/" .)) (eq . "/") (ne (clean .) .) -}}
+{{- fail "signedPublication requires dedicated absolute host paths" -}}
+{{- end -}}
+{{- end -}}
+{{- if or (eq .controllerHostPath .daemonHostPath) (hasPrefix (printf "%s/" .controllerHostPath) .daemonHostPath) (hasPrefix (printf "%s/" .daemonHostPath) .controllerHostPath) -}}
+{{- fail "signedPublication controller and daemon host paths must be separate and non-overlapping" -}}
+{{- end -}}
+{{- if and (hasKey $.Values.nodeSelector "kubernetes.io/hostname") (ne (index $.Values.nodeSelector "kubernetes.io/hostname") .controllerNode) -}}
+{{- fail "signedPublication controllerNode conflicts with nodeSelector" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.controller.nodeReceipts.enabled -}}
 {{- if not .Values.controller.enabled -}}{{- fail "nodeReceipts requires controller.enabled" -}}{{- end -}}
