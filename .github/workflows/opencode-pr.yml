@@ -1,0 +1,77 @@
+name: OpenCode PR commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: opencode-pr-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  command:
+    if: >-
+      github.event.issue.pull_request && github.event.issue.state == 'open' &&
+      github.event.sender.type == 'User' && github.event.sender.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '/oc ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.command.outputs.mode }}
+      head: ${{ steps.command.outputs.head }}
+      branch: ${{ steps.command.outputs.branch }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate the command and PR
+        id: command
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/opencode-pr.py command
+
+  triage:
+    needs: command
+    if: needs.command.outputs.mode == 'triage' || needs.command.outputs.mode == 'ineligible'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report CI status without changing the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.command.outputs.mode }}
+          HEAD_SHA: ${{ needs.command.outputs.head }}
+        run: python3 .github/scripts/opencode-pr.py triage
+
+  fix:
+    needs: command
+    if: needs.command.outputs.mode == 'fix'
+    uses: ./.github/workflows/opencode-fix.yml
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      provider: ${{ vars.OPENCODE_PROVIDER }}
+      base-url: ${{ vars.OPENCODE_BASE_URL }}
+      model: ${{ vars.OPENCODE_MODEL }}
+      fallback-model: ${{ vars.OPENCODE_FALLBACK_MODEL }}
+      anthropic-auth: ${{ vars.OPENCODE_ANTHROPIC_AUTH || 'x-api-key' }}
+      pr-head: ${{ needs.command.outputs.head }}
+      pr-branch: ${{ needs.command.outputs.branch }}
+    secrets:
+      MODEL_API_KEY: ${{ secrets.OPENCODE_GATEWAY_API_KEY }}

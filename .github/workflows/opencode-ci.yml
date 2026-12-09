@@ -1,0 +1,37 @@
+name: OpenCode CI follow-up
+
+on:
+  workflow_run:
+    workflows: [CI, macOS CI, Windows CI, Policy Pipeline CI, Supervised host outcomes, Release, LSM-BPF Tests, Daemon enforcement outcomes]
+    types: [completed]
+    branches: ['opencode/issue-*']
+
+permissions: {}
+
+concurrency:
+  group: opencode-ci-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  follow-up:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: write
+    steps:
+      # workflow_run has write permissions. Never check out the PR or use its artifacts.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report failed checks and retry confirmed transient failures once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/opencode-pr.py failed-run
