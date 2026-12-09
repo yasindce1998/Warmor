@@ -1,0 +1,76 @@
+name: Daily code scan
+
+on:
+  schedule:
+    - cron: '23 6 * * *' # 06:23 UTC, away from the top of the hour
+  workflow_dispatch: # Always a dry run
+
+permissions: {}
+
+concurrency:
+  group: daily-code-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      findings-artifact: ${{ steps.findings.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.11' # Match the release workflow
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: '1.100.0'
+          targets: wasm32-unknown-unknown
+      - name: Run Go vet and uncached race tests
+        run: python3 .github/scripts/daily-code-scan.py scan "$RUNNER_TEMP/daily-scan"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: findings
+        if: github.event_name == 'schedule'
+        with:
+          name: daily-code-findings-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/daily-scan/findings.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-code-scan-logs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/daily-scan/*.log
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preview issues without publishing
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/daily-code-scan.py report "$RUNNER_TEMP/daily-scan"
+
+  report:
+    if: github.event_name == 'schedule'
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.scan.outputs.findings-artifact }}
+          path: ${{ runner.temp }}/daily-scan
+      - name: Summarize findings and open issues on scheduled runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/daily-code-scan.py report "$RUNNER_TEMP/daily-scan"
