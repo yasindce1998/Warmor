@@ -25,7 +25,7 @@ status, see [STATUS.md](STATUS.md); for a high-level overview, start with the
 | [Policy tooling and replay contracts](POLICY_TOOL_CONTRACTS.md) | Recording format, redaction and what replay can prove |
 | [Streaming reliability](streaming-reliability.md) | Best-effort delivery, bounded queues and shutdown semantics |
 
-## Author and tool policies
+## Policy authoring and tooling
 
 | Document | Purpose |
 |---|---|
