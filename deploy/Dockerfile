@@ -28,12 +28,20 @@ FROM rust:1.100.0-slim@sha256:e9d95b74296f7126a83ae3d041aeaba1ff4c478f13abc5cc03
 # fail the build; never fall back to the vulnerable versions or skip scanning.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade --no-remove \
+      libc6=2.41-12+deb13u6 \
+      libc-bin=2.41-12+deb13u6 \
+      libc6-dev=2.41-12+deb13u6 \
+      libc-dev-bin=2.41-12+deb13u6 \
       linux-libc-dev=6.12.121-1 \
       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
       libzstd1=1.5.7+dfsg-1+deb13u1 \
       libssl3t64=3.5.10-1~deb13u1 \
       openssl=3.5.10-1~deb13u1 \
       openssl-provider-legacy=3.5.10-1~deb13u1 \
+ && test "$(dpkg-query -W -f='${Version}' libc6)" = '2.41-12+deb13u6' \
+ && test "$(dpkg-query -W -f='${Version}' libc-bin)" = '2.41-12+deb13u6' \
+ && test "$(dpkg-query -W -f='${Version}' libc6-dev)" = '2.41-12+deb13u6' \
+ && test "$(dpkg-query -W -f='${Version}' libc-dev-bin)" = '2.41-12+deb13u6' \
  && test "$(dpkg-query -W -f='${Version}' linux-libc-dev)" = '6.12.121-1' \
  && test "$(dpkg-query -W -f='${Version}' zlib1g)" = '1:1.3.dfsg+really1.3.1-1+deb13u1' \
   && test "$(dpkg-query -W -f='${Version}' libzstd1)" = '1.5.7+dfsg-1+deb13u1' \
