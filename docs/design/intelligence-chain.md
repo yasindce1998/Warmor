@@ -1,6 +1,6 @@
 # Node-side intelligence chain: attack graph, blast radius, dashboard, SIEM
 
-Status: shipped (`--attack-graph`, `--dashboard-port`, `--event-sink syslog:`).
+Status: wired and opt-in; see [STATUS.md](../STATUS.md) for per-feature status, since the attack graph is Partial (`--attack-graph`, `--dashboard-port`, `--event-sink syslog:`).
 Owner: enforcer.
 
 ## The gap

@@ -647,8 +647,8 @@ for current `main`) are in [PERFORMANCE.md](PERFORMANCE.md) and the
 ## Technology Stack
 
 ### Core Technologies
-- **Go 1.26.2+** - Daemon implementation
-- **Rust 1.70+** - Policy implementation
+- **Go 1.26+** - Daemon implementation
+- **Rust (pinned in `rust-toolchain.toml`)** - Policy implementation
 - **WASM** - Policy execution engine
 - **Wazero** - Pure Go WASM runtime
 

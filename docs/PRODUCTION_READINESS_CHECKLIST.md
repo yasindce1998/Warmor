@@ -3,7 +3,7 @@
 **Warmor is not production-ready.** The target is a workload-scoped Linux and
 Kubernetes beta. The [original plan](PRODUCTION_READINESS_PLAN.md) defines the
 acceptance gates; [feature status](STATUS.md) lists implementation and evidence.
-Merged status below is current through `main` at `15d2250` (checked 2026-12-07).
+Merged status below is current through the merge of PR #97 (`06e82d4`, 2026-12-08).
 Local qualification is called out separately from hosted evidence.
 
 ## Gate 1: standalone Linux enforcement — partial
@@ -55,7 +55,7 @@ Local qualification is called out separately from hosted evidence.
   policies, so a competing write invalidates the original reconcile's update.
 - [x] Merge the [signed publication design](https://github.com/yasindce1998/Warmor/pull/96).
   The opt-in implementation and its qualification are tracked separately below.
-- [ ] Qualify signed controller publication recovery and writer handover. Draft
+- [ ] Qualify signed controller publication recovery and writer handover. Merged
   [PR #97](https://github.com/yasindce1998/Warmor/pull/97) has
   [local two-node audit evidence](design/controller-publication-trust.md#local-k3s-signed-controller-and-receipts-drill)
   for explicit enrollment, same-WASM signer rotation, and fresh authenticated
@@ -187,7 +187,7 @@ Local qualification is called out separately from hosted evidence.
   passed at that head. The Release workflow did not pass overall: the macOS
   ARM64 build was cancelled before runner assignment. All three tag-only Linux
   gates and both publishers were skipped.
-- At exact draft head `d0096ff`, [PR Release validation](https://github.com/yasindce1998/Warmor/actions/runs/47863470346)
+- At exact PR head `d0096ff`, [PR Release validation](https://github.com/yasindce1998/Warmor/actions/runs/47863470346)
   passed with 14 successful jobs, and the three tag-only Linux gates and both
   publishers skipped. The separate hosted [LSM](https://github.com/yasindce1998/Warmor/actions/runs/47863469817),
   [standalone daemon](https://github.com/yasindce1998/Warmor/actions/runs/47863469856),

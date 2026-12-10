@@ -28,7 +28,7 @@ Container Events (eBPF)
    Policy YAML (deny-all-else)
 ```
 
-1. **Recorder** -- implements `streaming.Sink`. For each security event it updates a `ContainerProfile` tracking execs, file accesses, network connections, binds, listens, mounts, and ptrace targets.
+1. **Recorder** -- implements `streaming.Sink`. For each security event it updates a `ContainerProfile` tracking execs, file accesses, network connections, binds, listens, mounts, and ptrace targets. Mounts and ptrace targets are recorded for inspection only: if a profile contains any, synthesis refuses to emit a policy (`cannot learn mount/ptrace hooks`) rather than produce a broader allow.
 2. **Session** -- orchestrator that owns the recorder, runs until the input is exhausted, the configured duration elapses, or it is interrupted, then calls the synthesizer.
 3. **Synthesizer** -- iterates the profile maps and emits one `allow` rule per unique behavior. Merges profiles across containers when multiple cgroup IDs are observed. Sets `default_action: deny`.
 

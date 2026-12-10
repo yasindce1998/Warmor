@@ -71,7 +71,7 @@ namespace-local selectors and immutable policy references: namespace, UID,
 positive accepted generation, and SHA-256 artifact digest.
 
 Dependencies are matching `k8s.io/api`, `k8s.io/apimachinery`, and
-`k8s.io/cri-api v0.35.10`, plus `google.golang.org/grpc v1.72.2`. These provide
+`k8s.io/cri-api v0.35.10`, plus `google.golang.org/grpc v1.83.2`. These provide
 actual Pod/selector and CRI wire semantics, not hand-written lookalikes. They
 add Kubernetes serialization/validation and gRPC transitives and upgrade shared
 x/sys, x/sync, x/text, and protobuf versions. No client-go, containerd client,

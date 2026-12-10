@@ -61,8 +61,7 @@ configuration work, not this packaging gate.
 `tests/integration/run-outcomes.sh --policy-host [--atomic-generations]` reuses
 the disposable-VM isolation guard, exact prepared binaries and outcome oracle.
 `--build-only` never starts a daemon or VM. Ephemeral fixture private keys exist
-only in preparation memory; retained keys are public. Dedicated CI must supply
-actual BPF-LSM VM results for both map modes. Neither compile-only tests nor
+only in preparation memory; retained keys are public. The hosted supervised Host workflow has passed both map modes on the stable kernel channel (see [STATUS.md](../STATUS.md)); that is scoped to the exercised fixtures and kernel, not the full kernel matrix. Neither compile-only tests nor
 mock launchers prove prevention, termination or shutdown resource ordering.
 The deterministic real-host/fake-kernel lease tests separately check old hosts
 and maps survive Stop/leases until Close; VM SIGTERM probes check bounded clean

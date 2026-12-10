@@ -7,7 +7,7 @@ inventory. No kernel/BPF lifecycle hooks are added here.
 | --- | --- | --- |
 | Attack graph | 4,096 cgroups; fixed technique database per cgroup | 30 min since last correlated event received |
 | Relationship graph | 4,096 nodes, 16,384 edges | 30 min since node/edge received, independently |
-| Local drift collector | 256 agents, 1,024 patterns per agent, 61 bounded time buckets | idle agents: max(30 min, 2 × window); patterns: rolling window |
+| Local drift collector | 256 agents, 1,024 patterns per agent, 60 rolling time buckets (plus one spare) | idle agents: max(30 min, 2 × window); patterns: rolling window |
 | Fleet drift detector | 4,096 fingerprints, 256 images, 256 agents/image, 1,024 patterns/fingerprint | 30 min since local submission |
 | Process lineage | 100,000 PIDs, depth 16 | 1 hour since observed exec |
 

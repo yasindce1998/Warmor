@@ -44,7 +44,7 @@ generates Rust and runs cargo). The chart's pre-controller answer was to
 compile out of band ("run warmor-compile on a machine with the Rust
 toolchain and reference a ConfigMap"), which made WarmorPolicy
 declarative-in-name-only. The controller image instead carries the Rust
-toolchain (`rust:1.82-slim` base) and compiles on reconcile. Two
+toolchain (`rust` base image pinned in `deploy/Dockerfile`) and compiles on reconcile. Two
 properties make this cheap:
 
 - the generated policy crates are **dependency-free** (no `[dependencies]`
@@ -318,7 +318,7 @@ OCI hook container bindings are the planned identity source).
 - `internal/kube/` — minimal REST client (in-cluster + kubeconfig, watch)
 - `internal/controller/` — CR types, renderer, merge, reconcile loop
 - `cmd/warmor-controller/` — the binary
-- `deploy/Dockerfile` — `controller` target (rust:1.82-slim + default
+- `deploy/Dockerfile` — `controller` target (pinned Rust base + default
   policy)
 - `deploy/helm/warmor/templates/controller.yaml` — Deployment + RBAC
 - `scripts/kind-e2e.sh` — explicitly migrates the CRD and waits for

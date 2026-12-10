@@ -23,7 +23,7 @@ path; without cgo the daemon runs but cannot start a platform.
 - Root (required to create the ESF client)
 - System Extension approval (System Settings → Privacy & Security)
 - Full Disk Access for the daemon (file path resolution)
-- Xcode Command Line Tools, Go 1.26+, Rust 1.70+ with
+- Xcode Command Line Tools, Go 1.26+, the Rust toolchain pinned in `rust-toolchain.toml` with
   `wasm32-unknown-unknown` for building policies
 
 ## Building

@@ -2,8 +2,9 @@
 
 The `WarmorPolicy` custom resource manages security policies as native
 Kubernetes objects. With the controller enabled (`controller.enabled=true`
-in the Helm chart), applying a `WarmorPolicy` compiles it and rolls it out
-to every node — without restarting any agent. See
+in the Helm chart), applying a `WarmorPolicy` compiles it and publishes it
+for every node's daemon to hot-reload — without restarting any agent. Publication
+is not proof that a node loaded or enforced it. See
 [the controller design](design/warmorpolicy-controller.md) for the
 architecture.
 
@@ -81,10 +82,10 @@ kubectl describe wp block-miners
 
 | Field | Description |
 |-------|-------------|
-| `phase` | `Active` (compiled and published), `Error` (invalid — see the `Ready` condition's message) or `Pending` (held back, e.g. it carries a selector) |
+| `phase` | `Published` (compiled and published; the default), `Active` (only when opt-in authenticated node receipts cover the accepted generation), `Error` (invalid — see the `Ready` condition's message) or `Pending` (held back, e.g. it carries a selector) |
 | `observedGeneration` | The generation the status describes |
-| `lastApplied` | When this CR last contributed to a newly published policy |
-| `conditions` | A `Ready` condition with the reason (`Compiled`, `InvalidPolicy`, `SelectorNotSupported`) |
+| `lastApplied` | Legacy field: when this CR last contributed to a newly published policy. Publication is not an activation claim |
+| `conditions` | `Compiled` and `Published` conditions, and a `Ready` condition. `Ready` stays `False` with reason `AwaitingNodeAcknowledgement` until receipts are enabled and fresh; other reasons include `InvalidPolicy`, `SelectorNotSupported` and `PolicyBudgetExceeded` |
 
 An invalid CR is reported on itself and **excluded** from the effective
 policy; the remaining CRs keep syncing. One bad policy never blocks the
@@ -92,7 +93,7 @@ fleet.
 
 ## Multiple Policies
 
-All `Active` CRs merge into one effective policy per node:
+All accepted, unscoped CRs (phase `Published` or `Active`) merge into one effective node-wide policy:
 
 - **Rule order**: most-restrictive-first (`deny`, then `audit`, then
   `allow`), because the compiled module is first-match-wins — an `allow`

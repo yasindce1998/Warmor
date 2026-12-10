@@ -52,6 +52,12 @@ Admin routes require an admin token.
 | `/api/v1/deployment` | GET | Signed-assignment deployment. Requires `if_sequence`, `if_envelope_hash`. Requires signed-assignment protocol header. |
 | `/api/v1/telemetry/session` | POST | Issue a telemetry epoch/session lease. |
 | `/api/v1/containers/bind`, `/api/v1/containers/{id}` | POST/DELETE | Container-runtime policy bindings. |
+| `/api/v1/admin/policies`, `/api/v1/admin/policies/{id}` | GET/POST, GET/PUT/DELETE | Admin: list, upload and stage policies. |
+| `/api/v1/admin/rollouts`, `/api/v1/admin/rollouts/{id}` | GET/POST, GET/PUT/DELETE | Admin: create, ramp, abort and inspect rollouts. See [canary rollout](canary-rollout.md). |
+| `/api/v1/admin/agents` | GET | Admin: registered agents and their latest activation acknowledgement. |
+| `/api/v1/admin/deployments` | POST | Admin: relay a signed deployment bundle (requires signed-assignment trust configuration). |
+| `/api/v1/admin/telemetry` | GET | Admin: bounded acknowledged-telemetry report (only when the telemetry collector is enabled). |
+| `/api/v1/admin/drift` | GET | Admin: fleet drift status. |
 
 Common status codes: `200` success, `201` created (admin), `304` not modified
 (policy poll), `400` invalid/missing input, `401/403` authentication and

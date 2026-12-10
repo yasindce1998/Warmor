@@ -162,7 +162,7 @@ Enforces runtime supply chain security:
 
 ### Temporal Access Control (`temporal-access/`)
 
-Time-based policy enforcement in Rust. It declares ABI version 3, so the host
+Time-based policy enforcement in Rust. It declares ABI version 4 and reads the time fields that ABI 3 introduced, so the host
 sends `wall_clock_unix` and `container_age_ms` (0 = unknown), and derives the
 UTC hour and weekday itself. Unknown time keeps maintenance tools denied; other
 rules fall back to allow or log. All times are UTC. For declarative temporal

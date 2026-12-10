@@ -18,7 +18,7 @@ gradually shift agents to a new policy version and abort back to the baseline.
 | `pending` | Not enough samples or observation time yet |
 | `healthy` | Canary deny rate is within acceptable delta |
 | `degraded` | Deny rate exceeded threshold (auto-rollback disabled) |
-| `rolled-back` | Rollout was aborted automatically |
+| `rolled-back` | The library analyzer requested an abort. No server component runs it automatically, so there is no automatic rollback today (see [STATUS.md](STATUS.md)) |
 
 ## Configuration (library only)
 
