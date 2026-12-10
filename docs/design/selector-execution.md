@@ -75,6 +75,33 @@ child cgroups, who can migrate tasks in, and whether Pods can delegate the cgrou
 Until that proof exists for a pinned runtime, the stack is **unsupported**, and
 selectors stay `Pending`. This is the same fail-closed stance as today.
 
+Observations from one disposable single-node guest (2026-12-10): K3s
+`v1.37.3+k3s1`, containerd `2.3.7-k3s1`, runc `1.5.3`, systemd cgroup driver,
+Ubuntu 24.04, Linux `6.8.0-147-generic` with `bpf` in the active LSM list. This
+is **not** the stack pinned in the coordinator doc (containerd `v2.1.5-k3s1`,
+runc `1.4.0`), so these results do not qualify that stack, and they are not
+ownership proof for any stack.
+
+| Probe | Result |
+|---|---|
+| Two containers in one Pod | Distinct leaf cgroups (`cri-containerd-<id>.scope`) with distinct inodes. |
+| Nonroot container (uid 1000) writes `cgroup.procs` or creates a child cgroup | Refused: `/sys/fs/cgroup` is mounted read-only (`ro,nsdelegate`). |
+| Privileged `hostPID` Pod moves a task into another container's leaf cgroup | **Succeeded**, both through its own `rw` cgroup mount and from the host mount namespace. The moved tasks appeared in the victim's `cgroup.procs`. |
+| Container restart after its init is killed (`restartCount` 1) | New container ID, new PID and new leaf inode. |
+| Pod delete and recreate with the same name | New leaf inodes for both containers. No reuse was seen in this short run. |
+
+A `kill 1` sent from inside the container did not restart it, because PID 1
+ignores signals it has no handler for. The restart row uses a host `kill -9`.
+
+What this means for D3: any Pod that is privileged (or otherwise has a writable
+cgroup mount and the authority to write `cgroup.procs`) can place tasks in
+another workload's cgroup, so it would receive that workload's policy. Exclusive
+ownership therefore cannot be assumed on a node that admits such Pods. The
+supported boundary has to exclude them, for example through Pod Security
+admission at `baseline` or stricter, and the design must say how that is
+checked. The inode result does not show that IDs are never reused. It only
+shows no reuse across a few deletions.
+
 ### D4. Lifetime: delayed actions must be revalidated at commit
 
 A verdict can be computed from a valid identity and then acted on after the
