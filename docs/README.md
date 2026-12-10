@@ -105,13 +105,8 @@ Live design contracts:
 | [SaaS repository layout](design/warmor-saas-repo-layout.md) | Proposed layout for the new repository |
 
 Frozen integration and review records are consolidated in
-[integration history](design/integration-history.md). One earlier node-receipt
-review remains separate:
-[original receipt reconciliation](design/node-receipts-integration-review.md).
-Other frozen records under `docs/design/` are retained as audit evidence for
-the supervised-host lineage:
-[evaluator integration](design/supervised-evaluator-integration.md),
-[evaluator/main](design/supervised-evaluator-main.md),
-[evaluator shutdown](design/supervised-evaluator-shutdown.md),
-[host outcomes integration](design/supervised-host-outcomes-integration.md) and
-[signed/main refresh](design/supervised-host-signed-main.md).
+[integration history](design/integration-history.md), including the node-receipt
+review ([section 13](design/integration-history.md#13-node-receipt-integration-review-delta))
+and the supervised-host lineage (sections 9 to 12 and 14). The operator contract
+for the supervised evaluator stays in
+[evaluator integration](design/supervised-evaluator-integration.md).
