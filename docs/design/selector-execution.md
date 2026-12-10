@@ -12,13 +12,14 @@ producer and its "Still required before workload enforcement" list),
 
 ## 1. What exists today
 
-Three selector-related mechanisms exist, and only one is on the enforcing path.
+Four selector-related mechanisms exist. None of them routes enforcement by Pod labels.
 
 | Mechanism | Where | Enforcing path? |
 |---|---|---|
 | `WarmorPolicy.spec.selector` (Kubernetes label semantics) | `internal/controller` rejects non-nil selectors as `SelectorNotSupported`; `internal/workload/selector.go` compiles them | No. The controller holds the policy `Pending`. |
 | Identity join (cgroup ID + lifetime → Pod, labels, container) | `internal/workload/identity.go`, `internal/workload/coordinator` | No. No package under `cmd/` or the enforcer imports it. |
-| Container bind by ID (`/api/v1/containers/bind`, `PolicyScope`) | `internal/policyserver/containers.go`, `internal/container/policy_scope.go`, `cmd/warmor-oci-hook` | Records bindings and image lookups. It has no label selector and no cgroup token. |
+| Container bind by ID (`/api/v1/containers/bind`) | `internal/policyserver/containers.go`, `cmd/warmor-oci-hook` | Records container ID → policy bindings, plus PID and caller-supplied labels (the hook sends OCI annotations). Nothing evaluates those labels as a selector, and there is no cgroup token. |
+| Containerd shim scope (`PolicyScope`) | `internal/container/policy_scope.go`, `internal/container/containerd_shim.go` | Records container ID → policy bindings with namespace and image, for the shim path only. It has no label selector and no cgroup token. |
 
 The daemon scopes by **cgroup filter** (`--cgroup-filter`, or `auto` pod discovery)
 and writes per-cgroup kernel rules. Its cgroup-to-container resolver is used for
@@ -123,8 +124,10 @@ Selector execution is not a single PR. The minimum set, in order:
   one candidate: K3s with containerd `v2.1.5-k3s1`, runc `1.4.0`, systemd cgroups
   and Linux 6.8.
 - Whether to use OCI runtime hooks for early identity. Warmor ships
-  `warmor-oci-hook`, but it only binds by container ID and image. It does not
-  provide a cgroup token, so it cannot replace the coordinator's proof.
+  `warmor-oci-hook`, but it only binds by container ID, PID and policy ID (the
+  image is used only to infer a policy ID, and annotations are sent as labels).
+  It does not provide a cgroup token, so it cannot replace the coordinator's
+  proof.
 - Namespace-scoped policies (a Tetragon-style `TracingPolicyNamespaced`). Warmor's
   selector already requires a namespace, which gives a similar boundary.
 
