@@ -1,0 +1,138 @@
+# Selector execution: design decisions
+
+Status: **design only, not implemented.** Every non-nil `WarmorPolicy.spec.selector`
+(including `{}`) stays `Pending` on `main`. This note records the decisions that
+must be settled before that gate is lifted. It does not change behavior, and it
+does not establish that workload-scoped enforcement works on any node.
+
+Related: [node workload coordinator](node-workload-coordinator.md) (identity
+producer and its "Still required before workload enforcement" list),
+[WarmorPolicy controller](warmorpolicy-controller.md), and
+[feature status](../STATUS.md).
+
+## 1. What exists today
+
+Three selector-related mechanisms exist, and only one is on the enforcing path.
+
+| Mechanism | Where | Enforcing path? |
+|---|---|---|
+| `WarmorPolicy.spec.selector` (Kubernetes label semantics) | `internal/controller` rejects non-nil selectors as `SelectorNotSupported`; `internal/workload/selector.go` compiles them | No. The controller holds the policy `Pending`. |
+| Identity join (cgroup ID + lifetime → Pod, labels, container) | `internal/workload/identity.go`, `internal/workload/coordinator` | No. No package under `cmd/` or the enforcer imports it. |
+| Container bind by ID (`/api/v1/containers/bind`, `PolicyScope`) | `internal/policyserver/containers.go`, `internal/container/policy_scope.go`, `cmd/warmor-oci-hook` | Records bindings and image lookups. It has no label selector and no cgroup token. |
+
+The daemon scopes by **cgroup filter** (`--cgroup-filter`, or `auto` pod discovery)
+and writes per-cgroup kernel rules. Its cgroup-to-container resolver is used for
+escape detection and container start dating (`internal/enforcer/enforcer.go`).
+Those rules are keyed by cgroup ID, not by Pod labels.
+
+So today there is no path from "this Pod matches the selector" to "the kernel
+applies this policy to that cgroup". Selector execution needs that path. It is
+not a matter of removing the controller gate.
+
+## 2. Decisions
+
+### D1. Scope unit: cgroup subtree, not "process inside the container"
+
+A kernel decision applies to the cgroup a task is in when the event fires.
+Container runtimes move a process into the target container's cgroup before
+`exec` (runc's init process), so that process is matched even though it is not
+application code. Tetragon documents the same boundary and its maintainers
+accepted it as correct ([cilium/tetragon#4826](https://github.com/cilium/tetragon/issues/4826)).
+
+**Decision:** the enforced unit is the container's cgroup subtree. The docs must
+say so, and the design must not claim "only processes running inside the
+container". Runtime-process events from a container's cgroup count as in scope.
+
+**Open (needs sign-off):** whether any action should exclude the runtime's own
+transition (for example, a deny on `exec` that would block runc's setup). Default
+recommendation: do not exclude it. Excluding it requires identifying runtime
+processes, which is the same unverified trust problem as ownership (D3).
+
+### D2. Attribution: a match without metadata must fail closed
+
+Tetragon's issue shows that an event can match by cgroup and still lack container
+metadata, because identity was captured at `execve` before the process moved
+cgroups. Warmor's coordinator already models this as separate reasons. The rule
+is:
+
+- `Verified` with a matching Pod is the only result that can select a policy by
+  labels.
+- `UnknownCgroup`, `LifetimeMismatch`, `IncompleteIdentity` and
+  `ConflictingIdentity` never select a Pod's policy and never count as "no match".
+  What an event with an unknown identity should do (ignore it, apply only
+  node-wide rules, or deny) is not yet decided and must be settled before routing.
+- An empty label set on a verified Pod is a real result. Unknown is not.
+
+### D3. Runtime ownership is a prerequisite
+
+Before any event is routed by selector, the stack must prove that the cgroup
+belongs to exactly one container. The coordinator doc requires this
+(`node-workload-coordinator.md`, "Qualify the ownership boundary before wiring
+routing"). Live PID ownership is not enough. The proof must cover who can create
+child cgroups, who can migrate tasks in, and whether Pods can delegate the cgroup.
+
+Until that proof exists for a pinned runtime, the stack is **unsupported**, and
+selectors stay `Pending`. This is the same fail-closed stance as today.
+
+### D4. Lifetime: delayed actions must be revalidated at commit
+
+A verdict can be computed from a valid identity and then acted on after the
+container has been deleted and its cgroup ID reused. Two orderings must be
+tested:
+
+1. Revocation before action commit: the stale action is rejected.
+2. Commit before revocation: the writeback is retired before a successor can use it.
+
+Both the kernel verdict path and delayed userspace actions must pass. A current
+`View.Lookup` result alone does not prove either ordering.
+
+### D5. Node labels and the selector inputs are trust inputs
+
+Tetragon warns that anyone who can edit node labels can change which policies a
+node loads, including unloading an enforcement policy. Warmor's selectors match
+Pod labels from the Kubernetes API, and the design must treat both as trust
+inputs. Pod labels can be written by anyone with Pod `update` rights in the
+namespace. The RBAC boundary must be stated, and enforcement policies should not
+be gated on labels a tenant can set.
+
+### D6. Failure is closed, and the status says why
+
+Tetragon's `nodeSelector` fails open when the selector cannot be evaluated. Warmor
+keeps the stricter rule:
+
+- If identity or the selector cannot be evaluated on a node, the policy is not
+  applied to that node's selected set, and it is reported as not-enforced in
+  status (not silently dropped and not silently broadened).
+- Status should distinguish "selector not evaluated" from "evaluated, no match".
+
+### D7. Scope of this change
+
+Selector execution is not a single PR. The minimum set, in order:
+
+1. Qualify ownership on one pinned runtime (D3). Evidence is required before code.
+2. Wire the coordinator's `View.Lookup` into the daemon as **audit-only** routing,
+   with unknown-identity handling and status reporting (D2, D6). No kernel action.
+3. Add the commit-fence tests for D4 on real nonroot outcomes.
+4. Only then allow kernel routing by selector, behind an explicit opt-in.
+5. Remove the controller's `SelectorNotSupported` gate last, after steps 1–4 pass
+   on a real multi-node cluster.
+
+## 3. Not decided here
+
+- Which runtime and kernel combination to qualify first. The coordinator doc names
+  one candidate: K3s with containerd `v2.1.5-k3s1`, runc `1.4.0`, systemd cgroups
+  and Linux 6.8.
+- Whether to use OCI runtime hooks for early identity. Warmor ships
+  `warmor-oci-hook`, but it only binds by container ID and image. It does not
+  provide a cgroup token, so it cannot replace the coordinator's proof.
+- Namespace-scoped policies (a Tetragon-style `TracingPolicyNamespaced`). Warmor's
+  selector already requires a namespace, which gives a similar boundary.
+
+## 4. Checks before implementation
+
+- Each decision above has an owner and a test or evidence item named in
+  `node-workload-coordinator.md`.
+- No change removes the `SelectorNotSupported` gate, the `Pending` state, or the
+  node-wide publication behavior.
+- The docs keep the statement that selectors are not enforced until the gate is
+  lifted.

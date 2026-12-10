@@ -93,6 +93,7 @@ Live design contracts:
 | [Intelligence chain](design/intelligence-chain.md) | Attack graph, blast radius, dashboard and SIEM wiring |
 | [WarmorPolicy controller](design/warmorpolicy-controller.md) | Controller design, publication, receipts and probes |
 | [Node workload coordinator](design/node-workload-coordinator.md) | Coordinator library boundary |
+| [Selector execution](design/selector-execution.md) | Design decisions and gates before `WarmorPolicy` selectors can be enforced |
 | [Workload identity](design/workload-identity.md) | Identity/selection preparation boundary |
 | [Compiler artifact publication](design/compiler-artifact-publication.md) | How verified WASM artifacts are published |
 | [Supervised policy host](design/supervised-policy-host.md) | Opt-in supervised WASM backend contract |
