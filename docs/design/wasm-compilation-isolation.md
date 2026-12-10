@@ -3,8 +3,9 @@
 Status: **not implemented in the default enforcer**. An opt-in separate-process
 backend now exists; see [its contract and limitations](supervised-policy-host.md).
 It is wired into the enforcer only through the explicit experimental adapter in
-[supervised evaluator integration](supervised-evaluator-integration.md), not
-release packaging. It does not implement the stronger cgroup/native-compromise
+[supervised evaluator integration](supervised-evaluator-integration.md). Linux
+release archives and the image include the opt-in helper (see
+[supervised host deployment](supervised-host-deployment.md)); it remains off by default. It does not implement the stronger cgroup/native-compromise
 boundary below.
 Admission limits on the existing path remain defense in depth, not a killable
 compilation worker. Do not claim default hard policy-load CPU/RSS or wall-time

@@ -20,7 +20,7 @@ Scope observation to specific cgroups for tighter policies, and combine offline
 `warmor-policy-gen` audit-log analysis with live `warmor-learn` observation using
 `warmor-policy-merge`.
 
-The CLI refuses mount/ptrace and unsupported hooks rather than emitting invalid
+The CLI refuses to synthesize a policy from recordings that contain mount/ptrace events, and refuses unsupported hooks, rather than emitting invalid
 standalone YAML events or broadening them into ordinary process/file permissions.
 It refuses empty policies, redacted/truncated evidence, incomplete target fields,
 and paths over the compiler binary ABI's 128-byte width: an exact long-path allow

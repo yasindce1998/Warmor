@@ -31,8 +31,8 @@ The forward-looking roadmap remains in §7.1 below.
 ### Current Implementation Highlights
 
 **Code Status:**
-- 30 internal packages. 2 of them (`patterns`, `testing`) are imported by no binary.
-- 15 binaries under `cmd/` (13 released tools plus `test-ebpf` and `test-wasm`)
+- About 58 internal packages (directories containing non-test Go) under `internal/`; counts drift, so verify with the tree rather than this line.
+- 18 directories under `cmd/` (16 shipped binaries plus `test-ebpf` and `test-wasm`; see [BUILD.md](../BUILD.md))
 - 10 Rust policy crates. All compile for `wasm32-unknown-unknown` and are run through the real WASM host in CI, including their `args`/`parent_comm`/`cgroup_id`/`direction` rules (ABI version 4; see [STATUS.md](STATUS.md#2-policy-engine-and-toolchain)).
 - 60 YAML example policies: 53 in `policies/yaml-example/` (all validate) and 7 in `examples/policies/` (all validate; CI fails on an invalid policy)
 - Tests: Go unit tests with a 40% coverage gate on Linux; LSM attach integration tests in a VM; Windows ETW smoke tests on a real runner
@@ -408,8 +408,8 @@ Performance targets and measured results are tracked in
 - Graceful degradation if WASM runtime fails
 - Automatic recovery from transient errors
 
-**Fault Tolerance:** *(on `main`: errors fail closed, but there is no evaluation timeout or memory limit and no circuit breaker)*
-- Policy evaluation timeout (default: 1s)
+**Fault Tolerance:** *(on `main`: errors fail closed and evaluation has a deadline (`--eval-timeout`, default 50 ms) and a per-instance memory cap; there is no circuit breaker)*
+- Policy evaluation timeout (default: 50 ms)
 - Fallback to default-deny on errors
 - Circuit breaker for failing policies
 - Health checks and self-healing
@@ -489,7 +489,7 @@ library-only, is in [STATUS.md](STATUS.md).
 generation and supervised-host paths, real workload routing and cluster receipt
 acceptance, capture/loss, rollback, soak and native-platform validation.
 
-Planned enhancements beyond the current release. Tracked here as the single source of truth (formerly `docs/ROADMAP.md`).
+Planned enhancements beyond the current release. Tracked here (formerly `docs/ROADMAP.md`); implementation status lives in [STATUS.md](STATUS.md).
 
 ### Cloud & Enterprise Integrations
 - **Azure Security Center / Defender integration** — forward policy decisions and threat signals for unified SOC visibility.
@@ -609,7 +609,7 @@ Planned enhancements beyond the current release. Tracked here as the single sour
 
 3. **Policy Language:** ✅ **Rust primary, extensible for others**
    - Decision: Rust for type safety and performance, can support Go/C with WASI
-   - Status: YAML-generated Rust policies work. Several hand-written example crates have ABI bugs on `main` (see STATUS.md).
+   - Status: YAML-generated Rust policies work. All 10 hand-written example crates build and run through the real WASM host in CI (see STATUS.md).
 
 4. **Performance Target:** **<100μs P95**
    - Decision: target kept

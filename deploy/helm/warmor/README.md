@@ -56,7 +56,7 @@ no `cargo`.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `image.repository` / `image.tag` / `image.pullPolicy` | `ghcr.io/yasindce1998/warmor` / chart appVersion / `IfNotPresent` | Daemon image (also used by the init container) |
+| `image.repository` / `image.tag` / `image.pullPolicy` | `ghcr.io/yasindce1998/warmor` / `latest` / `IfNotPresent` | Daemon image (also used by the init container) |
 | `daemon.logLevel` | `info` | `--log-level` |
 | `daemon.statsInterval` | `30s` | `--stats-interval` |
 | `daemon.metricsPort` | `9090` | `--metrics-port`; also the scrape port |
@@ -153,6 +153,7 @@ Static manifests in `deploy/kubernetes/` are an audit-first policy-server exampl
 requiring certificates and a deployed server. Prefer the validated chart for
 standalone/ConfigMap deployments. No live enforcement test was run for this
 runtime-safety unit/render test suite; see the isolated capability matrix.
+
 ## Authenticated activation receipts
 
 Receipts are disabled by default. Explicit mode requires operator-provisioned

@@ -255,9 +255,9 @@ The `policies/yaml-example/` directory contains categorized example policies org
 policies/yaml-example/
 ├── policy.yaml              # Generic template
 ├── cve/                     # CVE-specific exploit mitigations (22 policies)
-│   ├── cve-2021-4034.yaml   # PwnKit (pkexec privilege escalation)
-│   ├── cve-2021-44228.yaml  # Log4Shell
-│   ├── cve-2024-3094.yaml   # XZ backdoor
+│   ├── cve-2023-4911-looney-tunables.yaml
+│   ├── cve-2024-3094-xz-backdoor.yaml
+│   ├── cve-2024-6387-regresshion.yaml
 │   └── ...
 ├── windows/                 # Windows threat prevention (4 policies)
 │   ├── windows-credential-theft-prevention.yaml
@@ -265,21 +265,21 @@ policies/yaml-example/
 │   ├── windows-lateral-movement.yaml
 │   └── windows-ransomware-prevention.yaml
 ├── linux/                   # Linux-specific (3 policies)
-│   ├── linux-lpe-prevention.yaml
-│   ├── linux-ebpf-exploitation.yaml
+│   ├── linux-lpe-comprehensive.yaml
+│   ├── ebpf-exploitation-prevention.yaml
 │   └── ...
 ├── network/                 # Network egress/filtering (2 policies)
-│   ├── egress-control.yaml
-│   └── advanced-network-filtering.yaml
+│   ├── network-egress-control.yaml
+│   └── advanced-network-filter.yaml
 ├── workload/                # Workload-specific (7 policies)
-│   ├── kubernetes-hardening.yaml
-│   ├── ci-cd-pipeline.yaml
+│   ├── kubernetes-pod-hardening.yaml
+│   ├── ci-cd-pipeline-security.yaml
 │   ├── database-protection.yaml
 │   └── ...
 └── threat-detection/        # General threat detection (14 policies)
-    ├── crypto-miner-detection.yaml
+    ├── crypto-miner-blocking.yaml
     ├── reverse-shell-detection.yaml
-    ├── supply-chain-attack.yaml
+    ├── supply-chain-attack-prevention.yaml
     └── ...
 ```
 

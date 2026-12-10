@@ -2,7 +2,7 @@
 
 Welcome! This guide walks you through setting up and running Warmor for the first time. No prior eBPF or WebAssembly experience needed.
 
-> **Status:** This guide covers what current `main` actually does. Linux is the only platform that enforces. Kernel blocking covers repeat exec/connect denies only; everything else is detected and then killed with `SIGKILL`. See [Feature Status](docs/STATUS.md).
+> **Status:** This guide covers what current `main` actually does. Linux is the only platform that enforces. With `--lsm-enforce`, the kernel refuses operations that already have a deny entry (eligible exec, connect, bind, listen, ptrace and mount decisions can be written back); a userspace deny can additionally request `SIGKILL` after the event. See [Feature Status](docs/STATUS.md).
 
 ---
 
@@ -61,7 +61,7 @@ sudo apt install -y build-essential clang llvm libbpf-dev \
 # Download from https://go.dev/dl/ or:
 sudo snap install go --classic
 
-# Rust (1.70+)
+# Rust (version pinned in rust-toolchain.toml; rustup selects it automatically)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
 rustup target add wasm32-unknown-unknown
@@ -93,7 +93,7 @@ rustup target add wasm32-unknown-unknown
 
 ```bash
 go version          # Should show 1.26+
-rustc --version     # Should show 1.70+
+rustc --version     # Should match rust-toolchain.toml inside the repo
 clang --version     # Any recent version
 ```
 
@@ -120,7 +120,7 @@ This builds every tool into `bin/`. The compiled BPF objects and their Go bindin
 Releases ship one archive per platform containing all tools and a `SHA256SUMS` file. Release binaries are built from the tag, not from `main`.
 
 ```bash
-VERSION=v0.3.0   # pick from https://github.com/yasindce1998/warmor/releases
+VERSION=v0.4.2   # pick from https://github.com/yasindce1998/warmor/releases
 curl -LO https://github.com/yasindce1998/warmor/releases/download/${VERSION}/warmor-${VERSION}-linux-amd64.tar.gz
 tar -xzf warmor-${VERSION}-linux-amd64.tar.gz
 cd warmor-${VERSION}-linux-amd64 && sha256sum -c SHA256SUMS
@@ -203,7 +203,7 @@ sudo ./bin/warmor-daemon --policy my-policy.wasm --lsm-enforce
 **What enforcement means on `main`:**
 - `ALLOW` — the operation proceeds.
 - `LOG` — the operation proceeds and is flagged.
-- `DENY` — the daemon kills the process with `SIGKILL` after the event arrives, so the operation may already have started. For **exec and connect** the decision is also written into the kernel policy map. With `--lsm-enforce`, later identical exec/connect attempts in the same cgroup are then refused in the kernel with `EPERM`. File, bind, listen, ptrace and mount denies are never blocked in the kernel on `main`.
+- `DENY` — the daemon kills the process with `SIGKILL` after the event arrives, so the operation may already have started. For eligible **exec, connect, bind, listen, ptrace and mount** decisions the result is also written into the kernel policy map (mount and ptrace are deny-only). With `--lsm-enforce`, later identical operations that match an entry are refused in the kernel with `EPERM`. File denies are not cached in the kernel, so they are only handled in userspace. Eligibility depends on the inputs the policy reads; see [Feature Status](docs/STATUS.md).
 
 Press `Ctrl+C` to stop. Send `SIGHUP` to reload the policy file.
 

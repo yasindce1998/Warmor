@@ -84,8 +84,10 @@ Live design contracts:
 | [Kernel generations](design/kernel-generations.md) | Map-in-map generation pointer design |
 | [Generation activation](design/generation-activation.md) | Commit model and recovery for atomic activation |
 | [Generation daemon VM gate](design/generation-daemon-vm.md) | Whole-daemon VM outcome gate for generations |
+| [Generation crash continuity](design/generation-crash-continuity.md) | Commit ordering, retention and out-of-band configuration audit |
 | [Policy activation](design/policy-activation.md) | Revision identity, activation and recovery semantics |
 | [Authenticated node receipts](design/authenticated-node-receipts.md) | Opt-in node self-reports and trust boundary |
+| [Controller publication trust](design/controller-publication-trust.md) | Opt-in signed controller publication, recovery and writer handover |
 | [Canary telemetry](design/canary-acknowledged-telemetry.md) | Report-only telemetry aggregates for canary gates |
 | [Fleet drift](design/fleet-drift.md) | Drift collector and server comparator design |
 | [Intelligence chain](design/intelligence-chain.md) | Attack graph, blast radius, dashboard and SIEM wiring |

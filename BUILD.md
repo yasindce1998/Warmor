@@ -5,8 +5,9 @@ How to build warmor from source. For running it, see
 
 ## Prerequisites
 
-**All platforms:** Go 1.26+ (see `go.mod`), Rust 1.70+ with the
-`wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
+**All platforms:** Go 1.26+ (see `go.mod`), the Rust toolchain pinned in
+`rust-toolchain.toml` (the compiler version is part of compiled-policy identity)
+with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
 for compiling YAML policies to WASM.
 
 **Linux** additionally needs clang/LLVM and libbpf headers, but only when you
@@ -80,6 +81,7 @@ files with your change.
 | `make build-bpf` / `make generate` | Compile `bpf/*.c` / regenerate Go bindings |
 | `make build-policy` | Build `policies/example/policy.wasm` (Rust) |
 | `make build-daemon` | Build the daemon |
+| `make build-policy-host` | Build the optional supervised Linux policy host |
 | `make tools` | Build every `cmd/*` binary into `./bin` |
 | `make build-tests` | Build `test-ebpf` and `test-wasm` |
 | `make test` | Run Go tests |
@@ -91,13 +93,14 @@ The 16 shipped binaries under `cmd/` are listed in the
 `test-ebpf` (loads the monitors and prints events) and `test-wasm`
 (evaluates sample events against a policy). Neither needs root to build.
 
-## Cross-compilation
+The experimental Linux supervised backend also needs an administrator-pinned
+`warmor-policy-host` (`make build-policy-host`). Linux release archives and the
+image include it, but building or shipping the binary does not enable it; see
+[supervised host activation](docs/design/supervised-host-activation.md) and
+[deployment](docs/design/supervised-host-deployment.md) for the explicit opt-in
+flags, trust requirements and the scope of the hosted VM evidence.
 
-The experimental Linux supervised backend also needs a separately built,
-administrator-pinned `warmor-policy-host`. It is not enabled by building the
-binary; see [supervised host activation](docs/design/supervised-host-activation.md)
-for explicit opt-in flags, trust requirements and the still-open whole-daemon VM
-gate. Release/container/service packaging for that optional host remains follow-up.
+## Cross-compilation
 
 ```bash
 # ARM64 Linux
@@ -130,6 +133,6 @@ daemon falls back to ETW when they are absent.
 
 ## Platform guides
 
-- **[Linux](docs/PLATFORM_LINUX.md)** — production (eBPF + LSM-BPF)
+- **[Linux](docs/PLATFORM_LINUX.md)** — most mature (eBPF + LSM-BPF); not production-ready, see [Feature Status](docs/STATUS.md)
 - **[Windows](docs/PLATFORM_WINDOWS.md)** — experimental (ETW + eBPF-for-Windows)
 - **[macOS](docs/PLATFORM_MACOS.md)** — experimental, detection only (ESF)

@@ -5,7 +5,7 @@ Status: **experimental opt-in daemon integration; OFF by default**.
 path for compiled WASM policies. This is not production readiness or a
 cross-userspace/kernel/filesystem atomicity claim. See
 [generation-activation.md](generation-activation.md) for its commit model,
-pending recovery, tests, and remaining whole-daemon VM validation gate.
+pending recovery, tests, and the [whole-daemon VM gate](generation-daemon-vm.md) (passed on the tested kernels; crash/power-loss continuity remains open).
 Without the option the legacy reload path retains its documented clear/rebuild
 limitations. Workload selectors are not enabled by this option.
 

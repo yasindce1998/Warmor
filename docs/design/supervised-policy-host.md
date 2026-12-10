@@ -5,7 +5,7 @@ default backend or a completed isolation release gate**. The experimental
 adapter in `supervised-evaluator-integration.md` adds explicit daemon flags and
 backend lifecycle ownership; the in-process backend remains the default.
 Linux archive/image packaging now includes the opt-in helper; see
-`supervised-host-deployment.md`. Actual VM results remain required.
+`supervised-host-deployment.md`. Hosted whole-daemon Host outcomes passed for both map modes on the stable kernel channel (see [STATUS.md](../STATUS.md)); that evidence is scoped to the exercised fixtures and kernel.
 
 ## Ownership and trust boundary
 
