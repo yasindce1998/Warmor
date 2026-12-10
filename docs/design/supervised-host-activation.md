@@ -6,7 +6,7 @@ whole-daemon evidence and its deployment limits.
 
 The later main refresh to signed/manifest `98d2b90`, its conflict decisions,
 compiler-7 manifest compatibility and separate Clang BTF fix are documented in
-`supervised-host-signed-main.md`. The validation record below remains the earlier
+[integration history section 12](integration-history.md#12-supervised-host-signedmanifest-main-conflict-integration). The validation record below remains the earlier
 `0fb1632` checkpoint, not evidence for untested combined signed backends.
 
 ## Branch and review ancestry
@@ -124,8 +124,8 @@ native non-Linux host support, calibrated RSS/cgroup limits and native-worker
 compromise sandboxing remain outside this checkpoint. Dynamic cgroup discovery
 still has lag and non-atomic multi-map updates; this integration does not add an
 atomic policy-and-scope transaction. Review details remain in
-`supervised-evaluator-integration.md`, `supervised-evaluator-main.md` and
-`supervised-evaluator-shutdown.md`.
+`supervised-evaluator-integration.md` and
+[integration history](integration-history.md) sections 9 and 10.
 
 ## Local validation record
 
