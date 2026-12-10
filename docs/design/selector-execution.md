@@ -87,6 +87,26 @@ tested:
 Both the kernel verdict path and delayed userspace actions must pass. A current
 `View.Lookup` result alone does not prove either ordering.
 
+Current state in code:
+
+- The daemon's `CgroupResolver` (`internal/container/cgroupmap.go`) keys only on
+  the cgroup ID (the directory inode). Its header comment assumes ids are never
+  reused while the system is up, and nothing enforces that. On a rescan, an ID
+  already in the map keeps its old container info and start time, so a reused ID
+  would inherit the previous container's identity.
+- Kernel rule keys (`PolicyKey`, `DefaultDenyKey` in `internal/ebpf/policy_map.go`)
+  hold the cgroup ID and no lifetime token, and `SetRule` takes none.
+- The coordinator's `HostVerifier` already produces a per-cgroup lifetime token
+  (`<boot_id>:<session>:<sequence>`, `internal/workload/coordinator/host_linux.go`),
+  and `Snapshot.Lookup` enforces an exact `(cgroupID, lifetime)` match. These are
+  userspace only and are not connected to the daemon, the enforcer or the resolver.
+- Events carry no lifetime token, so there is nothing to compare against.
+
+So D4 needs three things that do not exist yet: the verifier wired in, a way to
+invalidate resolver entries when an inode is reused, and a decision on whether
+the kernel keys carry a generation or whether revocation is handled purely by
+retiring rules in userspace.
+
 ### D5. Node labels and the selector inputs are trust inputs
 
 Tetragon warns that anyone who can edit node labels can change which policies a
