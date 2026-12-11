@@ -78,9 +78,9 @@ selectors stay `Pending`. This is the same fail-closed stance as today.
 Observations from one disposable single-node guest (2026-12-10): K3s
 `v1.37.3+k3s1`, containerd `2.3.7-k3s1`, runc `1.5.3`, systemd cgroup driver,
 Ubuntu 24.04, Linux `6.8.0-147-generic` with `bpf` in the active LSM list. This
-is **not** the stack pinned in the coordinator doc (containerd `v2.1.5-k3s1`,
-runc `1.4.0`), so these results do not qualify that stack, and they are not
-ownership proof for any stack.
+is a second, unpinned stack. It does not qualify the pinned two-node fixture
+(containerd `2.1.5-k3s1`, runc `1.4.0`) or any other stack, and it is not
+ownership proof.
 
 | Probe | Result |
 |---|---|
