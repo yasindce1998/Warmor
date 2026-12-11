@@ -91,8 +91,9 @@ pinned to commit IDs; Go/Rust/Helm/Buildx are fixed versions, BuildKit/base imag
 pinned, and Trivy binary downloads are SHA-256 checked. Dependency downloads use
 Go checksums (`go mod verify`); generated controller policies compile offline.
 Until the pinned Rust base incorporates its Debian security updates,
-`deploy/Dockerfile` overlays exact `linux-libc-dev`, `zlib1g` and `libzstd1`
-package versions from signed Debian repositories. Missing versions fail the build; updates must
+`deploy/Dockerfile` overlays exact glibc (`libc6`, `libc-bin`, `libc6-dev`,
+`libc-dev-bin`), `linux-libc-dev`, `zlib1g`, `libzstd1` and OpenSSL (`libssl3t64`,
+`openssl`, `openssl-provider-legacy`) package versions from signed Debian repositories. Missing versions fail the build; updates must
 retain the controller's Rust/Cargo/wasm32 compilation capability and pass the
 unchanged image scan. This is not an unpinned blanket OS upgrade. The repository
 indexes remain live, so availability of those exact versions is not guaranteed
