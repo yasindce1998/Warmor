@@ -119,8 +119,13 @@ kernel enforcement. A usable previous disk/runtime revision is not a claim of
 continuous protection or complete kernel restoration. Already queued kernel
 events also lack a generation tag.
 
-Generation-addressed kernel maps, require-default-deny semantics, readiness
-integration, signed assignment/anti-replay metadata, compiler/ABI/effective-posture
-identity, and privileged failure/soak verification remain follow-up work. No
+For the default path, generation-addressed kernel maps, readiness integration and
+privileged failure/soak verification remain follow-up work; generation-addressed
+maps exist only in the opt-in experimental mode described in
+[generation-activation.md](generation-activation.md). There is no
+`--require-default-deny` daemon flag: required kernel default-deny exists only as
+the `require_default_deny` posture of opt-in signed assignments (see
+[SIGNED_POLICY_ASSIGNMENTS.md](../SIGNED_POLICY_ASSIGNMENTS.md)), which also
+carry anti-replay metadata and compiler/ABI/effective-posture identity. No
 protection is promised while the daemon is unavailable or during an unvalidated
 host restart.
