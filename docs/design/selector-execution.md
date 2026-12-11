@@ -90,6 +90,27 @@ ownership proof.
 | Container restart after its init is killed (`restartCount` 1) | New container ID, new PID and new leaf inode. |
 | Pod delete and recreate with the same name | New leaf inodes for both containers. No reuse was seen in this short run. |
 
+Further probes on the same guest, run on 2026-12-11:
+
+| Probe | Result |
+|---|---|
+| Ordinary child processes, including a `setsid` child | Stayed in the container's leaf cgroup. |
+| Task replacement (`exec` in place) | PID, start time and cgroup were unchanged; only the executable changed. An identity of PID plus start time cannot detect replacement. |
+| `kubectl exec` process | Joined the container's leaf cgroup, but its parent was the containerd shim, not the container init. Attribution by parent process would miss it. |
+| Runtime ID to PID | `crictl inspect`, a `/proc/*/cgroup` scan and the first entry of `cgroup.procs` agreed on the init PID. |
+| Leaf cgroup creator | A transient `cri-containerd-<id>.scope` systemd unit with `Delegate=yes`, owned `root:root`. No OCI hooks were configured. |
+| Pod cgroup namespace | Differs from the host's. |
+| Shared PID namespace Pod | Containers kept distinct leaf cgroups. |
+| Root and nonroot Pods | `/sys/fs/cgroup` read-only in both. |
+| Non-privileged Pod with `SYS_ADMIN` | Mounting cgroup2 and remounting `/sys/fs/cgroup` read-write were refused. The victim's `cgroup.procs` was unchanged. |
+| `systemctl restart k3s` | `probe-a`'s container IDs, PIDs, start times and leaf inodes were identical before and after. |
+
+The restart probe shows that container identity survives a K3s restart. It
+does not test loss or reconnect of a lifecycle event stream, because nothing
+consumed one. The `SYS_ADMIN` result is one Pod shape on one runtime. The
+`exec` and `kubectl exec` results mean a routing design must key on the
+cgroup, not on the process tree or on PID plus start time.
+
 A `kill 1` sent from inside the container did not restart it, because PID 1
 ignores signals it has no handler for. The restart row uses a host `kill -9`.
 
