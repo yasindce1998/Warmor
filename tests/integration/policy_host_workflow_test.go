@@ -57,7 +57,7 @@ func TestSupervisedHostWorkflowIsSeparateRequiredVMMatrix(t *testing.T) {
 			retained = true
 		}
 	}
-	if !ran || !retained || !strings.Contains(string(data), "go-version: '1.26.11'") {
+	if !ran || !retained || !strings.Contains(string(data), "go-version: '1.26.12'") {
 		t.Fatal("missing real VM gate, retained evidence, or toolchain pin")
 	}
 	if !strings.Contains(string(data), "-tags policyhost_phaseproof") || !strings.Contains(string(data), "./internal/testutil/loadphase") {
