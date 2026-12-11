@@ -116,12 +116,13 @@ listed by `assignment.Canonical`: format u32; key ID, scope, audience strings;
 policy; sequence u64; issue/expiry u64; rollback-presence byte; if present,
 source sequence u64, source policy, reason string. A policy is ID string,
 version u64, SHA-256 **hex string**, ABI u32, compiler string, mode string,
-default-action string, require-default-deny byte. Integers are fixed-width
-big-endian. Strings are u32 byte length followed by exact valid UTF-8 bytes;
-there is no Unicode normalization. Booleans/presence are 0 or 1. Text sizes and
-allowed values are validated before signing/verifying. No maps, floats,
-delimiter concatenation, or raw JSON appear in the signature input. The tests
-include an independently computed canonical-byte golden digest.
+default-action string, require-default-deny byte (the signed posture field, not
+a daemon flag). Integers are fixed-width big-endian. Strings are u32 byte length
+followed by exact valid UTF-8 bytes; there is no Unicode normalization.
+Booleans/presence are 0 or 1. Text sizes and allowed values are validated before
+signing/verifying. No maps, floats, delimiter concatenation, or raw JSON appear
+in the signature input. The tests include an independently computed
+canonical-byte golden digest.
 
 The wire representation is the exact compact Go JSON from `assignment.Encode`,
 including null rollback and all posture fields, with standard base64 signature
@@ -347,14 +348,15 @@ map, and eligible process **and** network static allowlists; preparation failure
 prevent publication. Generic reload/SIGHUP, policy file watchers, YAML fallback,
 and missing protocol capability cannot bypass signed intent.
 
-The signed root's `assignment.json` is the **only** publication/startup authority;
-it replaces PR38's `current`/`previous` pointer publication in this mode. Module
-and sibling signature are staged in a private immutable revision directory;
-startup compares the artifact digest to the selected envelope, and the runtime
-loads its own single verified read. No public alias is maintained. Definite
-unpublished candidates are removed; successful or indeterminate revisions are
-retained. Automatic garbage collection is not implemented: monitor disk usage,
-and never delete a state-selected/uncertain revision or replay history.
+The signed root's `assignment.json` is the **only** publication/startup
+authority; it replaces the legacy unsigned `current`/`previous` pointer
+publication in this mode. Module and sibling signature are staged in a private
+immutable revision directory; startup compares the artifact digest to the
+selected envelope, and the runtime loads its own single verified read. No public
+alias is maintained. Definite unpublished candidates are removed; successful or
+indeterminate revisions are retained. Automatic garbage collection is not
+implemented: monitor disk usage, and never delete a state-selected/uncertain
+revision or replay history.
 
 Trust changes use the lock procedure above, are re-read after drain, and local
 minimum requirements cannot be overridden by a recovery key. Artifact public
@@ -383,14 +385,17 @@ attestation remain separate work; this mode does not silently simulate them.
 
 ### Combining with generation-atomic activation
 
-The generation-activation branch is independent and is not merged here. Its
-combined API must preserve **one** error-returning durable commit hook, not a
-chain of agentstore and PR38 pointer commits. Strict ABI/build/digest/posture
-validation must inspect the same captured candidate used to build the kernel
-generation and evaluator; fresh trust/time verification wraps the durable
-agentstore commit. Old-generation references must drain according to that
-branch's capture contract before retirement, without changing which deployment
-is acknowledged.
+The opt-in `--experimental-atomic-generations` activation is merged, but it is
+refused together with `--signed-assignments` (see
+`checkSignedBackendCombination` in `cmd/warmor-daemon/supervised.go` and
+`checkGenerationAssignmentMode` in `cmd/warmor-daemon/policyreload.go`). Any
+future combined API must preserve **one** error-returning durable commit hook,
+not a chain of agentstore and legacy `current`/`previous` pointer commits.
+Strict ABI/build/digest/posture validation must inspect the same captured
+candidate used to build the kernel generation and evaluator; fresh trust/time
+verification wraps the durable agentstore commit. Old-generation references must
+drain according to the generation-activation capture contract before
+retirement, without changing which deployment is acknowledged.
 
 An error after durable commit or after uncertain kernel publication is not an
 ordinary retryable failure. The combined owner must expose explicit terminal/
@@ -398,18 +403,19 @@ indeterminate status, stop acknowledgement and competing activation, retain
 selected/uncertain artifacts, and reconstruct kernel/evaluator from the selected
 agentstore record on restart. It must not roll back only a pointer, reset marks,
 acknowledge a rollback that did not publish, or treat two separately successful
-commits as a transaction. Failure ordering must be reviewed when combining the
-branches; these legacy-map tests do not establish generation-atomic guarantees.
+commits as a transaction. Failure ordering must be reviewed before the two modes
+can be combined; these legacy-map tests do not establish generation-atomic
+guarantees.
 
-The metadata-owner branch's `internal/policymeta.Source/Module/StaticDomain` is
-the canonical shared runtime-observation surface. This branch deliberately uses
-`internal/policybuild` only for artifact-signed compiler/default-action **claims**
-in a custom section; it introduces no competing runtime metadata model. On
-combination, compare `ModuleSHA256` and actual `ABIVersion` from a validated
-`Module` against the signed policy, retain absent ABI as 0/reject it in signed
-mode, and separately compare artifact build claims. Kernel/cache routing must
-use the canonical model's independently trust-gated effective methods, never
-raw guest masks/flags/domains. The signed configuration's independent digest
-pins can supply the local declaration-attestation input; do not infer that trust
-from a signature, build compiler name, or candidate digest. Keep sanitization,
+`internal/policymeta.Source/Module/StaticDomain` is the canonical shared
+runtime-observation surface. Signed assignments deliberately use
+`internal/policybuild` only for artifact-signed compiler/default-action
+**claims** in a custom section; it introduces no competing runtime metadata
+model. `Module.MatchArtifact` compares `ModuleSHA256` and actual `ABIVersion`
+from a validated `Module` against the signed policy, rejects absent ABI (0), and
+separately compares artifact build claims. Kernel/cache routing must use the
+canonical model's independently trust-gated effective methods, never raw guest
+masks/flags/domains. The signed configuration's independent digest pins can
+supply the local declaration-attestation input; do not infer that trust from a
+signature, build compiler name, or candidate digest. Keep sanitization,
 count/key/encoding bounds and copied snapshots from the canonical owner.

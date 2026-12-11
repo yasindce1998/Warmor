@@ -73,8 +73,11 @@ The existing kernel-key fields proof and exact identity checks still apply.
 Shared 127-byte process identity eligibility from PR41 is retained. With atomic
 mode + `--default-deny`, **both** exec and connect static domains must be complete;
 an ineligible candidate is rejected before publication, never silently unmarks
-a protected domain. Empty eligible allowlists mean deny-all. This is not the
-separate generalized `--require-default-deny` feature from `b6d1819`.
+a protected domain. Empty eligible allowlists mean deny-all. There is no
+`--require-default-deny` daemon flag. The only required-default-deny setting is
+the signed-assignment `require_default_deny` posture field, and
+`--signed-assignments` is refused together with
+`--experimental-atomic-generations`.
 
 ## Bounded grace, uncertain recovery and rollback
 
