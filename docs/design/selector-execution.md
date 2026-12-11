@@ -96,10 +96,10 @@ ignores signals it has no handler for. The restart row uses a host `kill -9`.
 What this means for D3: any Pod that is privileged (or otherwise has a writable
 cgroup mount and the authority to write `cgroup.procs`) can place tasks in
 another workload's cgroup, so it would receive that workload's policy. Exclusive
-ownership therefore cannot be assumed on a node that admits such Pods. The
-supported boundary has to exclude them, for example through Pod Security
-admission at `baseline` or stricter, and the design must say how that is
-checked. The inode result does not show that IDs are never reused. It only
+ownership therefore cannot be assumed on a node that admits such Pods. One
+candidate boundary is to exclude them with Pod Security admission at `baseline`
+or stricter. That is not tested yet: the probe did not run a `baseline`
+namespace, so the design must check it before relying on it. The inode result does not show that IDs are never reused. It only
 shows no reuse across a few deletions.
 
 ### D4. Lifetime: delayed actions must be revalidated at commit
