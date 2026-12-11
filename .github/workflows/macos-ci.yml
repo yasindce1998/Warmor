@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
 
       # rust-toolchain.toml pins 1.100.0; install it up front so rustup does
       # not download it lazily inside timed compiler tests.
