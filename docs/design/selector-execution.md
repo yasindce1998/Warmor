@@ -96,10 +96,18 @@ ignores signals it has no handler for. The restart row uses a host `kill -9`.
 What this means for D3: any Pod that is privileged (or otherwise has a writable
 cgroup mount and the authority to write `cgroup.procs`) can place tasks in
 another workload's cgroup, so it would receive that workload's policy. Exclusive
-ownership therefore cannot be assumed on a node that admits such Pods. One
-candidate boundary is to exclude them with Pod Security admission at `baseline`
-or stricter. That is not tested yet: the probe did not run a `baseline`
-namespace, so the design must check it before relying on it. The inode result does not show that IDs are never reused. It only
+ownership therefore cannot be assumed on a node that admits such Pods.
+
+Pod Security admission at `baseline` closed that route on the same guest. In a
+namespace with `pod-security.kubernetes.io/enforce=baseline`, the API server
+rejected a privileged `hostPID` Pod, a Pod adding `SYS_ADMIN`, and a Pod with a
+`hostPath` of `/sys/fs/cgroup`. A root Pod that `baseline` does admit had a
+read-only `/sys/fs/cgroup`, could not write `cgroup.procs` or create a child
+cgroup, and could not see the victim container's cgroup path. The victim's
+`cgroup.procs` was unchanged. This covers only those Pod shapes. It does not
+cover namespaces without the label, privileged system Pods, host-level
+processes, or other admission gaps, so the label must be a checked prerequisite
+for each selected namespace, not an assumption. The inode result does not show that IDs are never reused. It only
 shows no reuse across a few deletions.
 
 ### D4. Lifetime: delayed actions must be revalidated at commit
