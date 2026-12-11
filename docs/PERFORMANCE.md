@@ -1,5 +1,13 @@
 # Warmor Performance
 
+> **Historical measurements, not current benchmarks.** The numbers below were
+> measured on 2026-10-15 (userspace and the first kernel run, at commit
+> `4c39bd4`) and 2026-10-16 (kernel re-run after batched ring-buffer wake-ups,
+> raw output in [`docs/perf/2026-10-16/`](perf/2026-10-16/)). `main` has
+> changed substantially since then, and the tables have not been re-run. Use
+> them to understand the methodology and relative costs, and re-run
+> `make bench` / `make bench-kernel` for figures on current code.
+
 **Measured:** 2026-10-15, on one laptop (details below). Raw output of the runs
 these tables come from is in [`docs/perf/2026-10-15/`](perf/2026-10-15/).
 
@@ -32,7 +40,7 @@ processes are short-lived nearly every event is a WASM evaluation.
 | Machine | Laptop, Intel Core Ultra 5 135U (hybrid: P, E and LP-E cores), 14 logical CPUs, 7.5 GiB RAM visible |
 | OS | Windows 11 + WSL2, kernel `6.18.33.2-microsoft-standard-WSL2` |
 | Go | go1.26.6 linux/amd64, GOMAXPROCS=14, default GOGC |
-| Commit | `4c39bd4` (this branch rebased onto `main` with the temporal-policies merge) for the userspace runs; kernel benchmarks from the same tree |
+| Commit | `4c39bd4` (this branch rebased onto `main` with the temporal-policies merge) for the userspace runs and the 2026-10-15 kernel run. The 2026-10-16 kernel re-run was taken after the ring-buffer batching change (`0ee0ed6`); its raw file does not record a commit, so its exact tree is not verified |
 | Background load | Quiet machine: 1-minute load average 0.64 when the userspace run started. It was 7.53 when it ended; that is the harness itself (the parallel and sustained-load benchmarks keep up to 14 threads busy), not other work |
 | Kernel VM | vimto v0.4.0 + QEMU 8.2.2 + KVM, nested inside WSL2. Guest kernel 7.2.2 (`ghcr.io/cilium/ci-kernels:stable-selftests`), 2 vCPUs, `lsm=capability,selinux,bpf`, kvm-clock |
 
