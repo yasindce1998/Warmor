@@ -54,19 +54,22 @@ The artifact-producing subprocess does **not** inherit the ambient environment.
 | Variable | Value | Why |
 | --- | --- | --- |
 | `PATH` | inherited | Locates the operator-installed Rust toolchain. |
-| `HOME`, `TMPDIR`, `TMP`, `TEMP` | the fresh private crate | No caller/controller directories or config files. |
-| `CARGO_HOME` | empty directory below the crate | Pins Cargo config away from user/global locations. |
-| `RUSTUP_HOME` | operator's toolchain location (or `$HOME/.rustup`) | rustup proxy binaries need it to find the toolchain. |
+| `HOME` | the operator's real home: `$HOME`, else `%USERPROFILE%` on Windows, else the OS temp directory | rustup reads its settings and toolchain overrides from `$HOME/.rustup`. It is host configuration, never derived from policy input. |
+| `TMPDIR`, `TMP`, `TEMP` | the fresh private crate | Scratch files stay out of caller/controller directories. |
+| `CARGO_HOME` | the operator's `$CARGO_HOME`, else `<home>/.cargo`, else the OS temp directory | A rustup proxy uses it to locate installed toolchains and targets. Direct `rustc` invocation skips Cargo's config search, so an ancestor `.cargo/config.toml` cannot influence the build. |
+| `RUSTUP_HOME` | the operator's `$RUSTUP_HOME`, else `<home>/.rustup`; empty when no home can be resolved | rustup proxy binaries need it to find the toolchain. |
+| `RUSTUP_TOOLCHAIN` | the operator's `$RUSTUP_TOOLCHAIN` if set; otherwise the toolchain reported by `rustup show active-toolchain`, omitted if that fails | The child runs in a private crate where the operator's `rust-toolchain.toml` is invisible; this keeps the child on the same compiler as the parent. |
 | `CARGO_TARGET_DIR` | `target/` inside the crate | Tooling compatibility only. |
 | `LANG`, `LC_ALL` | `C` | Deterministic diagnostics. |
 
 On Windows, `SYSTEMROOT`, `COMSPEC`, and `PATHEXT` are also inherited, while
-`USERPROFILE`, `APPDATA`, and `LOCALAPPDATA` point into the private crate.
+`USERPROFILE`, `APPDATA`, and `LOCALAPPDATA` point into the private crate. (`HOME`
+still holds the operator's home, as in the table.)
 
 Everything else is stripped, in particular `RUSTFLAGS`,
 `RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_ENCODED_RUSTFLAGS`, `RUSTC`,
-`RUSTC_BOOTSTRAP`, other `RUSTC_*`/`CARGO_*`/`RUSTUP_*` overrides (including
-`RUSTUP_TOOLCHAIN`), and loader injection such as `LD_PRELOAD` or
+`RUSTC_BOOTSTRAP`, other `RUSTC_*`/`CARGO_*`/`RUSTUP_*` overrides (those not
+listed in the table above), and loader injection such as `LD_PRELOAD` or
 `DYLD_INSERT_LIBRARIES`. Previously, a planted rustc wrapper in the environment
 executed arbitrary code while building controller-supplied policy input.
 
@@ -78,8 +81,9 @@ another arbitrary-code-injection path (`[build] rustc-wrapper`, `rustflags`,
 `[env]`, and friends). Link output is emitted directly into the private crate
 as a single-link regular file. Tool discovery still uses the host `cargo` and
 `rustup` under their existing lifetime bounds; it does not run generated code.
-This environment policy is hermetic with respect to configuration and ambient
-variables, not an OS sandbox (see below).
+This environment policy limits ambient variables and Cargo configuration lookup;
+it trusts the operator's `HOME`, `CARGO_HOME`, `RUSTUP_HOME`, and
+`RUSTUP_TOOLCHAIN` as host configuration, and it is not an OS sandbox (see below).
 
 These are **lifetime and captured-output bounds, not a sandbox**. They do not
 limit CPU, RSS, disk consumption, network access, privileges, or escaped sessions.
