@@ -12,7 +12,7 @@ The policy includes platform-specific path handling:
 - `/tmp/`, `/etc/passwd`, `/root/.ssh`
 
 **Windows:**
-- `C:\Windows\Temp\`, `C:\Users\`, `SAM` registry
+- `C:\Windows\Temp\`, `C:\Users\`, `C:\Windows\System32\config\SAM`
 
 **macOS:**
 - `/private/tmp/`, `/var/root/.ssh`, `/etc/master.passwd`
@@ -25,7 +25,7 @@ The policy includes platform-specific path handling:
 4. **Network Monitoring** - Detects suspicious port connections
 5. **Privilege Escalation Prevention** - Blocks root/admin execution of user binaries
 6. **Package Manager Monitoring** - Tracks apt, brew, choco, etc.
-7. **Suspicious Argument Detection** - Monitors for shell injection patterns *(never fires on `main`: the host does not send exec arguments to WASM yet)*
+7. **Suspicious Argument Detection** - Monitors for shell injection patterns *(needs exec argv: the host sends `args` to ABI 4+ policies, which this policy declares, and the Linux and Windows sensors capture it)*
 
 ## Building
 
@@ -49,12 +49,14 @@ sudo ./warmor-daemon --policy cross_platform_policy.wasm
 ```
 
 ### macOS (System Extension installed and approved)
+Build the daemon with `CGO_ENABLED=1`; macOS release archives are tools-only and omit it (see [PLATFORM_MACOS.md](../../docs/PLATFORM_MACOS.md)).
+
 ```bash
 sudo ./warmor-daemon --policy cross_platform_policy.wasm
 ```
 
 On macOS the daemon is detection-only on `main` (every AUTH event is answered
-ALLOW), and on Windows the ETW backend is what runs; see
+ALLOW), and on Windows, eBPF-for-Windows is used per event type when installed and ETW otherwise (only ETW is exercised in CI); see
 [PLATFORM_WINDOWS.md](../../docs/PLATFORM_WINDOWS.md) and
 [PLATFORM_MACOS.md](../../docs/PLATFORM_MACOS.md).
 
@@ -83,7 +85,7 @@ The policy will:
          ▼           ▼           ▼
     ┌────────┐  ┌────────┐  ┌────────┐
     │ Linux  │  │Windows │  │ macOS  │
-    │ eBPF   │  │ eBPF   │  │  ESF   │
+    │ eBPF   │  │ETW/eBPF│  │  ESF   │
     └────────┘  └────────┘  └────────┘
 ```
 
@@ -98,7 +100,7 @@ The same WASM policy works across platforms because:
 
 ## Performance
 
-- **Policy Size:** ~50KB WASM binary
+- **Policy Size:** ~100KB WASM binary
 - **Evaluation Time:** <100μs per event
 - **Memory Usage:** <1MB per policy instance
 - **Zero Overhead:** No runtime dependencies

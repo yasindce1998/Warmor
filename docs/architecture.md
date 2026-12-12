@@ -75,7 +75,7 @@ Traditional security enforcers are platform-specific:
 
 | Platform | Status | Technology | Enforcement on `main` |
 |----------|--------|------------|-------------|
-| **Linux** | Most mature | eBPF tracepoints + LSM-BPF | Kernel `EPERM` for cached exec/connect denies (`--lsm-enforce`); detect-then-`SIGKILL` for everything else |
+| **Linux** | Most mature | eBPF tracepoints + LSM-BPF | Kernel `EPERM` for cached exec/connect/bind/listen/ptrace/mount denies (`--lsm-enforce`); detect-then-`SIGKILL` for everything else (including `file_open`) |
 | **Windows** | Experimental beta | ETW (+ eBPF-for-Windows, never built or run in CI) | ETW: detect, then `TerminateProcess`. eBPF kernel blocking unverified. |
 | **macOS** | Experimental, detection only | ESF | None: every AUTH event is answered ALLOW |
 
@@ -297,13 +297,13 @@ Application → Syscall → LSM Hook → Policy Map Lookup
 
 Unlike tracepoint-based monitoring, which observes syscalls after they begin, LSM-BPF hooks are **synchronous**. They run inline in the kernel security path and can return `-EPERM` before an operation completes. Known deny entries block in enforcement mode; misses normally allow unless an eligible exec/connect domain has opt-in kernel default-deny enabled.
 
-**What reaches the map:** dynamic WASM decisions are written only for complete, scope-known **exec** (literal path) and **connect** (endpoint) tracepoint events whose decisions depend solely on kernel-key fields. Opt-in `--default-deny` preloads eligible exact compiled allowlists globally, subject to the cgroup filter. Reload clears decisions. File (basename-only), bind, listen, ptrace and mount decisions are not dynamically persisted. The map is an LRU_HASH with 65536 entries: eviction causes a miss (which denies in marked default-deny domains, otherwise allows).
+**What reaches the map:** dynamic WASM decisions are written only for complete, scope-known **exec** (literal path) and **connect** (endpoint) tracepoint events whose decisions depend solely on kernel-key fields. Opt-in `--default-deny` preloads eligible exact compiled allowlists globally, subject to the cgroup filter. Bind, listen, ptrace and mount decisions are also written back, under their own exact keys, but only from an LSM-origin miss event (`lsmMissWriteback` in `internal/enforcer/enforcer.go`) and with no default-deny domain. Reload clears decisions. File (basename-only) decisions are not dynamically persisted. The map is an LRU_HASH with 65536 entries: eviction causes a miss (which denies in marked default-deny domains, otherwise allows).
 
 **LSM Programs:**
 - `lsm_exec.bpf.c` — `bprm_check_security` (can block exec on a map hit)
 - `lsm_file.bpf.c` — `file_open` (observe only on `main`: no entries written)
 - `lsm_connect.bpf.c` — `socket_connect` (can block connect on a map hit)
-- `lsm_bind.bpf.c`, `lsm_listen.bpf.c`, `lsm_ptrace.bpf.c`, `lsm_mount.bpf.c` — observe only on `main`
+- `lsm_bind.bpf.c`, `lsm_listen.bpf.c`, `lsm_ptrace.bpf.c`, `lsm_mount.bpf.c` — can block on a map hit (`-EPERM` with `--lsm-enforce`); entries come only from userspace feedback
 
 **Policy Map (BPF_MAP_TYPE_LRU_HASH):**
 ```c
@@ -320,6 +320,7 @@ struct policy_key {     // 288 bytes; unused bytes zero
 struct policy_value {
     __u8  action;       // 0=allow, 1=deny
     __u8  audit;        // 1=log even if allowed
+    __u16 pad;
     __u32 hit_count;    // for metrics
 };
 ```
@@ -333,7 +334,7 @@ Long/unknown inputs do not populate the dynamic map. Exact pathname strings
 are not inode/content or mount-namespace identities; see the [full contract
 and limitations](design/kernel-default-deny.md#exact-identity-contract-and-limitations).
 
-**WASM→BPF Feedback Loop (exec and connect only):**
+**WASM→BPF Feedback Loop (exec and connect from tracepoint events; bind, listen, ptrace and mount from LSM miss events):**
 ```
 First occurrence:  LSM miss → allowed → event → WASM evaluates → DENY → SIGKILL + write decision to policy_map
 Second occurrence: LSM hit → kernel allows/denies immediately (no userspace trip)
@@ -473,7 +474,7 @@ Application → Syscall → ESF Hook → ESF Client → warmor Daemon → WASM �
    ↓
 4. If DENY (and not --audit) → act (platform-specific)
    ├─ Linux: SIGKILL the process (after the fact). If the kernel map already
-   │         had a deny entry (exec/connect, --lsm-enforce), the kernel
+   │         had a deny entry (exec/connect/bind/listen/ptrace/mount, --lsm-enforce), the kernel
    │         refused it with -EPERM before this point.
    ├─ Windows (ETW): TerminateProcess (PID reuse checked)
    ├─ Windows (eBPF): kernel map entry for next attempt (unverified)
@@ -499,10 +500,11 @@ Application → Syscall → ESF Hook → ESF Client → warmor Daemon → WASM �
    ├─ HIT + action=ALLOW → return 0
    └─ MISS → emit event to lsm_events ringbuf, return 0 (default-allow)
    ↓
-4. On MISS: userspace WASM evaluates; DENY → SIGKILL. For exec and connect
-   only, the result is written back to policy_map.
+4. On MISS: userspace WASM evaluates; DENY → SIGKILL. For exec, connect,
+   bind, listen, ptrace and mount, an eligible result is written back to
+   policy_map. File decisions are not.
    ↓
-5. Next identical exec/connect in the same cgroup → kernel fast path
+5. Next identical operation with the same exact key in the same cgroup → kernel fast path
 ```
 
 ---
@@ -669,7 +671,7 @@ for current `main`) are in [PERFORMANCE.md](PERFORMANCE.md) and the
 ### Container Runtime
 - **CRI-O / OCI hook** - `warmor-oci-hook` (experimental: no auth/TLS, bindings unused)
 - **containerd** - library code only (`internal/container`), not wired
-- **Kubernetes** - Helm chart (working, e2e-tested) and DaemonSet manifests (manifests configure the daemon through env vars it does not read)
+- **Kubernetes** - Helm chart (working, e2e-tested) and raw DaemonSet manifest (experimental; configures the daemon through flags, with `WARMOR_SERVER_TOKEN` as the only env var it reads)
 
 ### Observability
 - **Prometheus** - Metrics collection (events, cache, evaluation latency)

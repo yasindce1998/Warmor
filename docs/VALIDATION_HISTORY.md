@@ -185,6 +185,9 @@ infrastructure still need coordinating validation.
 
 ## Controller Debian security remediation (2026-11-14)
 
+> The package list and versions in this section reflect the validation date (2026-11-14). The
+> overlay has changed since; see `deploy/Dockerfile` for the current list.
+
 Follow-up to `5b13713`, limited to the two affected Debian packages in the shared
 `rust-base` stage. The controller still inherits Rust/Cargo, development headers
 and the wasm32 target; no package removal, OS-label change, scanner exception or
@@ -274,6 +277,9 @@ fresh scans after dependency integration. No push, PR, remote CI rerun, image
 publication, tag, release or deployment was performed.
 
 ## Controller Debian overlay refresh (2026-11-27)
+
+> The package list and versions in this section reflect the validation date (2026-11-27). The
+> overlay has changed since; see `deploy/Dockerfile` for the current list.
 
 The scheduled Release run on `main` (2026-11-23, head `2e9b43b`) and PR checks
 began failing the controller image gate for both architectures. The live Debian
