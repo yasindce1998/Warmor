@@ -195,6 +195,10 @@ The full [documentation index](docs/README.md) covers every guide, contract and 
 
 We welcome contributions! Open an [issue](https://github.com/yasindce1998/warmor/issues) or pull request.
 
+Scheduled repository checks include Go vet/race tests and a read-only OpenCode
+review. The OpenCode scan can open up to five evidence-backed issues per run;
+manually dispatched scans only preview proposed issues.
+
 **High-impact areas:**
 - Wiring library-only features into the daemon and server (see [Feature Status](docs/STATUS.md))
 - Windows eBPF kernel enforcement (build and verify the eBPF-for-Windows programs)
