@@ -206,6 +206,13 @@ workloads, and reject unsupported profiles. A scope name is not an ownership
 credential, and `Delegate=true` alone does not say which principals have
 effective access to the cgroup files.
 
+This exact two-node profile (`v1.35.1+k3s1`, containerd `2.1.5-k3s1`, runc
+`1.4.0`, systemd cgroup v2, Linux `6.8.0-147-generic`) is the selected first
+qualification target. Existing placement and cgroup-ID observations are useful
+inputs, not proof of exclusive ownership, event-time identity, or safe action
+commit. Passing qualification does not imply support for other K3s versions,
+cloud-managed nodes, or different Pod Security Admission settings.
+
 ### Observe runtime placement on two K3s nodes
 
 On the pinned fixture with systemd `255.4-1ubuntu8.18`, two containers in the

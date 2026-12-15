@@ -1,9 +1,14 @@
 # Selector execution: design decisions
 
 Status: **design only, not implemented.** Every non-nil `WarmorPolicy.spec.selector`
-(including `{}`) stays `Pending` on `main`. This note records the decisions that
-must be settled before that gate is lifted. It does not change behavior, and it
-does not establish that workload-scoped enforcement works on any node.
+(including `{}`) stays `Pending` on `main`. The first qualification target is
+the documented two-node K3s/containerd profile below; this does not claim
+support for that profile or any cloud Kubernetes service. For the first
+workload-scoping milestone, unknown identities and positively identified host
+processes use `audit-only` handling: no scope-specific policy is selected or
+composed, and no policy-based enforcement is permitted. Existing event
+telemetry is unchanged. This note records decisions and gates; it does not
+change behavior or establish workload-scoped enforcement on any node.
 
 Related: [node workload coordinator](node-workload-coordinator.md) (identity
 producer and its "Still required before workload enforcement" list),
@@ -60,8 +65,10 @@ is:
   labels.
 - `UnknownCgroup`, `LifetimeMismatch`, `IncompleteIdentity` and
   `ConflictingIdentity` never select a Pod's policy and never count as "no match".
-  What an event with an unknown identity should do (ignore it, apply only
-  node-wide rules, or deny) is not yet decided and must be settled before routing.
+  For the first milestone, unknown identity and positively verified host identity
+  both use `audit-only` handling. No scoped policy or node-wide fallback policy
+  is evaluated for either scope. A later change that introduces scope baselines
+  requires a separate design and explicit approval.
 - An empty label set on a verified Pod is a real result. Unknown is not.
 
 ### D3. Runtime ownership is a prerequisite
@@ -74,6 +81,15 @@ child cgroups, who can migrate tasks in, and whether Pods can delegate the cgrou
 
 Until that proof exists for a pinned runtime, the stack is **unsupported**, and
 selectors stay `Pending`. This is the same fail-closed stance as today.
+
+The selected first qualification profile is the documented two-node K3s
+`v1.35.1+k3s1` fixture: containerd `2.1.5-k3s1`, runc `1.4.0`, systemd cgroup
+v2, and Linux `6.8.0-147-generic`. Existing observations on this profile verify
+runtime placement and cgroup-ID correspondence, not exclusive ownership or
+event-time/action fencing. Qualification must establish the admission and
+runtime conditions that prevent another workload from entering a selected
+cgroup, and test the relevant lifecycle and privilege boundaries. A passing
+result qualifies only this exact profile and tested Pod-security configuration.
 
 Observations from one disposable single-node guest (2026-12-10): K3s
 `v1.37.3+k3s1`, containerd `2.3.7-k3s1`, runc `1.5.3`, systemd cgroup driver,
@@ -186,19 +202,21 @@ keeps the stricter rule:
 
 Selector execution is not a single PR. The minimum set, in order:
 
-1. Qualify ownership on one pinned runtime (D3). Evidence is required before code.
-2. Wire the coordinator's `View.Lookup` into the daemon as **audit-only** routing,
-   with unknown-identity handling and status reporting (D2, D6). No kernel action.
-3. Add the commit-fence tests for D4 on real nonroot outcomes.
-4. Only then allow kernel routing by selector, behind an explicit opt-in.
+1. Qualify exclusive cgroup ownership on the selected pinned K3s profile (D3).
+   Evidence is required before routing code.
+2. Add event-time cgroup lifetime evidence to routed events and prove stale
+   identity/selection generations cannot commit delayed actions or kernel
+   writebacks (D4).
+3. Wire verified identity and selector evaluation into the daemon as **audit-only**
+   routing, with scope/status reporting (D2, D6). Unknown and known-host scopes
+   receive no policy generation; do not broaden them to a node-wide policy.
+4. Only after the commit-fence tests pass on real nonroot outcomes may kernel
+   routing by selector be added, behind an explicit opt-in.
 5. Remove the controller's `SelectorNotSupported` gate last, after steps 1–4 pass
    on a real multi-node cluster.
 
 ## 3. Not decided here
 
-- Which runtime and kernel combination to qualify first. The coordinator doc names
-  one candidate: K3s with containerd `v2.1.5-k3s1`, runc `1.4.0`, systemd cgroups
-  and Linux 6.8.
 - Whether to use OCI runtime hooks for early identity. Warmor ships
   `warmor-oci-hook`, but it only binds by container ID, PID and policy ID (the
   image is used only to infer a policy ID, and annotations are sent as labels).

@@ -147,12 +147,16 @@ unsupported semantics, missing baselines/artifacts, and digest mismatches.
    caches/maps consistently with the activation protocol.
 
 Unknown identity is not an empty-label Pod and must never match selectors.
-Distinguish unknown from a verified no-match. The coordinator explicitly chooses
-audit-only or a dedicated unknown-scope baseline/quarantine. Never apply another
-Pod's policy, expand a selected deny node-wide, or silently claim required
-isolation is ready. Known-host handling is separate, not the unknown case.
-Required identity freshness and active selected generation participate in
-readiness. Liveness must not restart-loop during API/runtime outages.
+Distinguish unknown from a verified no-match. For the first workload-scoping
+milestone, both unknown identity and positively verified host identity use
+`audit-only` handling: select and compose no scope-specific policy, and do not
+fall back to a node-wide policy. Existing event telemetry remains unchanged.
+Known-host handling remains a distinct identity result even though its initial
+policy handling is the same. Never apply another Pod's policy, expand a selected
+deny node-wide, or silently claim required isolation is ready. A future
+scope-baseline mode requires a separate design and explicit approval. Required
+identity freshness and active selected generation participate in readiness.
+Liveness must not restart-loop during API/runtime outages.
 
 ## Integration requests and Kubernetes release gate
 
