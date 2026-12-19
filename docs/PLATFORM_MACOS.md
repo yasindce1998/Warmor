@@ -10,8 +10,8 @@ Application → Syscall → ESF Hook → ESF Client (cgo) → warmor Daemon → 
 
 **Implementation files:**
 - `internal/platform/darwin.go` — platform implementation
-- `internal/platform/esf/client.go` — ESF client
-- `internal/platform/esf/bridge.c` — C bridge
+- `internal/platform/esf/client.go` — ESF client (cgo, block-based `es_new_client`)
+- `internal/platform/esf/paths.go` — pure path helpers (no cgo, unit-tested on any OS)
 - `macos/SystemExtension/` — System Extension config
 
 The daemon requires cgo (`CGO_ENABLED=1`) and the macOS SDK to build the ESF
@@ -97,18 +97,16 @@ rotation protections and default export redaction remain unchanged. See
 
 ## ESF Event Types
 
-**AUTH (could block; always answered ALLOW on `main`):**
-- `ES_EVENT_TYPE_AUTH_EXEC` — process execution
-- `ES_EVENT_TYPE_AUTH_OPEN` — file open
+**Subscribed (AUTH events are answered ALLOW, so nothing is blocked):**
+- `ES_EVENT_TYPE_AUTH_EXEC` — process execution; the new image is read from `exec.target`, with argv capped at 64
+- `ES_EVENT_TYPE_AUTH_OPEN` — file open (answered with `es_respond_flags_result`, as ESF requires)
 - `ES_EVENT_TYPE_AUTH_CREATE` — file creation
-
-**NOTIFY (monitoring only):**
-- `ES_EVENT_TYPE_NOTIFY_EXEC` — process execution
-- `ES_EVENT_TYPE_NOTIFY_EXIT` — process termination
-- `ES_EVENT_TYPE_NOTIFY_FORK` — process fork (subscribed, not yet handled)
-- `ES_EVENT_TYPE_NOTIFY_UNLINK` — file unlink
 - `ES_EVENT_TYPE_NOTIFY_WRITE` — file write
-- `ES_EVENT_TYPE_NOTIFY_CONNECT` — network connection
+- `ES_EVENT_TYPE_NOTIFY_UNLINK` — file unlink
+- `ES_EVENT_TYPE_NOTIFY_UIPC_CONNECT` — UNIX-domain socket connect (`Hook: connect_unix`)
+
+ESF has no TCP/UDP connect event, so IP network monitoring is not available.
+Exit and fork are not subscribed: earlier code forwarded them as exec events.
 
 ## Capabilities
 
@@ -116,7 +114,7 @@ rotation protections and default export redaction remain unchanged. See
 Capabilities{
     ProcessMonitoring: true,
     FileMonitoring:    true,
-    NetworkMonitoring: true,
+    NetworkMonitoring: false, // ESF reports UNIX-socket connects only
     Enforcement:       true, // reported capability; AUTH events are still answered ALLOW on main
 }
 ```
@@ -138,8 +136,9 @@ macOS builds are validated on every push and PR via
 `.github/workflows/macos-ci.yml`:
 
 - **Runner:** `macos-15`
-- **Build:** `CGO_ENABLED=0 go build ./...` (CGO disabled — ESF SDK headers
-  the ESF path itself is not compiled or validated in CI)
+- **Build:** `CGO_ENABLED=0 go build ./...` (portable tooling)
+- **ESF compile:** `esf-compile` job runs `CGO_ENABLED=1 go vet` on the ESF
+  client and platform packages against the runner's SDK; it type-checks only
 - **Tests:** `CGO_ENABLED=0 go test -short -coverprofile=coverage.out ./...`
 - No race-detector claim: Go's race detector requires cgo
 - **Coverage gate:** fails the build below 40%
@@ -148,8 +147,8 @@ macOS builds are validated on every push and PR via
 ## Limitations
 
 1. **No enforcement** — every AUTH event is answered ALLOW
-2. **Not exercised end to end** — the cgo ESF code is never compiled in CI
-3. **Network events are NOTIFY only** — cannot block by design
+2. **Not exercised end to end** — the cgo ESF code is type-checked against the macOS SDK in CI (`esf-compile`), but never run: ESF needs entitlements and a System Extension
+3. **No IP network events** — ESF only reports UNIX-socket connects, and those are NOTIFY only
 4. **System Extension required** — manual approval, code signing for distribution
 5. **No macOS daemon in new releases** — tools-only archives deliberately omit
    the nonfunctional cgo-disabled daemon; see [release support](RELEASE_SUPPORT.md)
@@ -157,7 +156,7 @@ macOS builds are validated on every push and PR via
 ## What is needed to reach enforcement
 
 - Answer AUTH events with the WASM decision (currently hardcoded ALLOW)
-- Build and test the cgo ESF path in CI (self-hosted runner with entitlements)
+- Run the cgo ESF path on a runner with ESF entitlements (the CI job only type-checks it)
 - Package and sign the System Extension
 
 ## References
