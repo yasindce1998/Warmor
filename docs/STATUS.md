@@ -212,7 +212,7 @@ The table summarizes merged work, with the remaining boundaries of each area.
 |----------|--------|------------------|------------|
 | Windows (ETW) | Experimental (beta) | ETW consumer for process, network and file events, tested on a real Windows CI runner. Denials are detect-then-`TerminateProcess` (PID reuse checked). Runs as a Windows service. | Termination happens after the fact |
 | Windows (eBPF-for-Windows) | Experimental | Programs and loader are written against the official SDK | The native programs and driver have **never been built or run in CI**. Kernel blocking is unverified. |
-| macOS (ESF) | Experimental (detection only) | The ESF client subscribes to AUTH and NOTIFY events | **Every AUTH event is answered ALLOW**, so nothing is blocked. The cgo ESF code is not validated in CI. New macOS releases are tools-only and omit the daemon; older cgo-disabled daemons cannot start ESF. |
+| macOS (ESF) | Experimental (detection only) | Process exec, file open/create/write/unlink and UNIX-socket connect events. The cgo client compiles against the macOS 11.3 SDK headers | **Every AUTH event is answered ALLOW**, so nothing is blocked. No IP network events (ESF has none). Not run on macOS hardware, so the ESF entitlements and runtime path are unvalidated. New macOS releases are tools-only and omit the daemon; cgo-disabled daemons cannot start ESF. |
 
 ## 8. Historical performance — not remeasured for this snapshot
 

@@ -3,39 +3,72 @@
 package esf
 
 /*
-#cgo LDFLAGS: -framework EndpointSecurity -framework Foundation
+#cgo CFLAGS: -fblocks
+#cgo LDFLAGS: -framework EndpointSecurity
 #include <EndpointSecurity/EndpointSecurity.h>
-#include <stdlib.h>
-#include <mach/mach_time.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
+#include <bsm/libbsm.h>
 
-// Callback function that will be called from Go
-extern void goEventHandler(es_message_t *message);
+// Receives every message on the ESF queue. Defined by the //export below.
+extern void goEventHandler(es_client_t *client, es_message_t *message);
 
-// Helper to get mach timebase info for time conversion
-static void get_timebase_info(uint32_t *numer, uint32_t *denom) {
-    mach_timebase_info_data_t info;
-    mach_timebase_info(&info);
-    *numer = info.numer;
-    *denom = info.denom;
+// es_new_client takes an Objective-C block; cgo cannot build one directly.
+static es_new_client_result_t warmor_new_client(es_client_t **client) {
+    return es_new_client(client, ^(es_client_t *c, const es_message_t *m) {
+        goEventHandler(c, (es_message_t *)m);
+    });
 }
 
-// Accessors for union fields that Go's CGo cannot access directly
-static es_file_t* get_create_destination_existing_file(es_message_t *msg) {
-    return msg->event.create.destination.existing_file;
+// Answers an AUTH message with ALLOW. AUTH_OPEN takes a flags response, and
+// the auth-result call fails for it, so it is masked with its own flags.
+static es_respond_result_t warmor_respond_allow(es_client_t *client, const es_message_t *message) {
+    if (message->event_type == ES_EVENT_TYPE_AUTH_OPEN) {
+        return es_respond_flags_result(client, message, (uint32_t)message->event.open.fflag, false);
+    }
+    return es_respond_auth_result(client, message, ES_AUTH_RESULT_ALLOW, false);
 }
 
-static es_file_t* get_write_target(es_message_t *msg) {
-    return msg->event.write.target;
+// The file a message is about: open, write or unlink target, the socket file
+// of a UNIX connect, or an existing file being created.
+static const es_file_t *warmor_message_file(const es_message_t *message) {
+    switch (message->event_type) {
+    case ES_EVENT_TYPE_AUTH_OPEN:
+        return message->event.open.file;
+    case ES_EVENT_TYPE_NOTIFY_WRITE:
+        return message->event.write.target;
+    case ES_EVENT_TYPE_NOTIFY_UNLINK:
+        return message->event.unlink.target;
+    case ES_EVENT_TYPE_NOTIFY_UIPC_CONNECT:
+        return message->event.uipc_connect.file;
+    case ES_EVENT_TYPE_AUTH_CREATE:
+        if (message->event.create.destination_type == ES_DESTINATION_TYPE_EXISTING_FILE) {
+            return message->event.create.destination.existing_file;
+        }
+        return NULL;
+    default:
+        return NULL;
+    }
 }
 
-static es_file_t* get_unlink_target(es_message_t *msg) {
-    return msg->event.unlink.target->path.data ? msg->event.unlink.target : NULL;
+// For a file not created yet: its directory and new name.
+static const es_file_t *warmor_create_dir(const es_message_t *message, es_string_token_t *name) {
+    if (message->event_type != ES_EVENT_TYPE_AUTH_CREATE ||
+        message->event.create.destination_type != ES_DESTINATION_TYPE_NEW_PATH) {
+        return NULL;
+    }
+    *name = message->event.create.destination.new_path.filename;
+    return message->event.create.destination.new_path.dir;
 }
 
-static struct sockaddr* get_connect_address(es_message_t *msg) {
-    return (struct sockaddr*)&msg->event.connect.address;
+static const es_process_t *warmor_exec_target(const es_message_t *message) {
+    return message->event.exec.target;
+}
+
+static uint32_t warmor_exec_argc(const es_message_t *message) {
+    return es_exec_arg_count(&message->event.exec);
+}
+
+static es_string_token_t warmor_exec_arg(const es_message_t *message, uint32_t index) {
+    return es_exec_arg(&message->event.exec, index);
 }
 */
 import "C"
@@ -43,16 +76,18 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
 	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/yasindce1998/warmor/pkg/api"
 )
 
-// Global client registry for CGo callback routing.
-// ESF delivers events via a C function pointer that cannot carry Go state.
+// maxExecArgs caps the argv copied into one exec event; more is reported as
+// a truncated process.args field.
+const maxExecArgs = 64
+
+// ESF delivers messages serially on one queue. The handler must answer AUTH
+// messages before it returns, or the kernel times the client out.
 var (
 	globalClientMu sync.RWMutex
 	globalClient   *Client
@@ -70,38 +105,11 @@ func unregisterClient() {
 	globalClientMu.Unlock()
 }
 
-// Mach timebase info (initialized once at startup)
-var (
-	timebaseNumer uint32
-	timebaseDenom uint32
-	timebaseOnce  sync.Once
-)
-
-// ESF Event Types
-const (
-	ES_EVENT_TYPE_AUTH_EXEC      = 0
-	ES_EVENT_TYPE_AUTH_OPEN      = 1
-	ES_EVENT_TYPE_AUTH_CREATE    = 2
-	ES_EVENT_TYPE_NOTIFY_EXEC    = 100
-	ES_EVENT_TYPE_NOTIFY_EXIT    = 101
-	ES_EVENT_TYPE_NOTIFY_FORK    = 102
-	ES_EVENT_TYPE_NOTIFY_WRITE   = 103
-	ES_EVENT_TYPE_NOTIFY_UNLINK  = 104
-	ES_EVENT_TYPE_NOTIFY_CONNECT = 105
-)
-
-// ESF Response Types
-const (
-	ES_AUTH_RESULT_ALLOW = 0
-	ES_AUTH_RESULT_DENY  = 1
-)
-
 // Client represents an Endpoint Security Framework client
 type Client struct {
 	client    *C.es_client_t
 	eventChan chan<- *api.Event
 	stopChan  chan struct{}
-	wg        sync.WaitGroup
 	mu        sync.Mutex
 	running   bool
 }
@@ -113,7 +121,7 @@ func NewClient() (*Client, error) {
 	}, nil
 }
 
-// Start initializes and starts the ESF client
+// Start creates the ESF client. Subscriptions are added separately.
 func (c *Client) Start(ctx context.Context, eventChan chan<- *api.Event) error {
 	c.mu.Lock()
 	if c.running {
@@ -121,26 +129,25 @@ func (c *Client) Start(ctx context.Context, eventChan chan<- *api.Event) error {
 		return fmt.Errorf("client already running")
 	}
 	c.eventChan = eventChan
+	c.stopChan = make(chan struct{})
 	c.mu.Unlock()
 
-	// Create ESF client
 	var client *C.es_client_t
-	result := C.es_new_client(&client, C.goEventHandler)
-
-	if result != C.ES_NEW_CLIENT_RESULT_SUCCESS {
+	if result := C.warmor_new_client(&client); result != C.ES_NEW_CLIENT_RESULT_SUCCESS {
 		return fmt.Errorf("failed to create ESF client: %d", result)
 	}
 
+	c.mu.Lock()
 	c.client = client
 	c.running = true
-
+	c.mu.Unlock()
 	registerClient(c)
 
 	log.Println("ESF: client created successfully")
 	return nil
 }
 
-// Stop stops the ESF client
+// Stop removes the subscriptions and deletes the ESF client
 func (c *Client) Stop() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -150,11 +157,10 @@ func (c *Client) Stop() error {
 	}
 
 	unregisterClient()
-
 	close(c.stopChan)
-	c.wg.Wait()
 
 	if c.client != nil {
+		C.es_unsubscribe_all(c.client)
 		C.es_delete_client(c.client)
 		c.client = nil
 	}
@@ -164,316 +170,266 @@ func (c *Client) Stop() error {
 	return nil
 }
 
-// SubscribeToProcessEvents subscribes to process-related events
+// SubscribeToProcessEvents subscribes to process execution. Only AUTH_EXEC is
+// subscribed, so each exec reaches the event channel once.
 func (c *Client) SubscribeToProcessEvents() error {
-	if c.client == nil {
-		return fmt.Errorf("client not initialized")
-	}
-
-	events := []C.es_event_type_t{
+	return c.subscribe("process", []C.es_event_type_t{
 		C.ES_EVENT_TYPE_AUTH_EXEC,
-		C.ES_EVENT_TYPE_NOTIFY_EXEC,
-		C.ES_EVENT_TYPE_NOTIFY_EXIT,
-		C.ES_EVENT_TYPE_NOTIFY_FORK,
-	}
-
-	result := C.es_subscribe(c.client, &events[0], C.uint32_t(len(events)))
-	if result != C.ES_RETURN_SUCCESS {
-		return fmt.Errorf("failed to subscribe to process events: %d", result)
-	}
-
-	log.Println("✓ Subscribed to process events")
-	return nil
+	})
 }
 
-// SubscribeToFileEvents subscribes to file-related events
+// SubscribeToFileEvents subscribes to file open, create, write and unlink
 func (c *Client) SubscribeToFileEvents() error {
-	if c.client == nil {
-		return fmt.Errorf("client not initialized")
-	}
-
-	events := []C.es_event_type_t{
+	return c.subscribe("file", []C.es_event_type_t{
 		C.ES_EVENT_TYPE_AUTH_OPEN,
 		C.ES_EVENT_TYPE_AUTH_CREATE,
 		C.ES_EVENT_TYPE_NOTIFY_WRITE,
 		C.ES_EVENT_TYPE_NOTIFY_UNLINK,
-	}
-
-	result := C.es_subscribe(c.client, &events[0], C.uint32_t(len(events)))
-	if result != C.ES_RETURN_SUCCESS {
-		return fmt.Errorf("failed to subscribe to file events: %d", result)
-	}
-
-	log.Println("✓ Subscribed to file events")
-	return nil
+	})
 }
 
-// SubscribeToNetworkEvents subscribes to network-related events
+// SubscribeToNetworkEvents subscribes to UNIX-socket connects. ESF has no
+// TCP or UDP events.
 func (c *Client) SubscribeToNetworkEvents() error {
+	return c.subscribe("network", []C.es_event_type_t{
+		C.ES_EVENT_TYPE_NOTIFY_UIPC_CONNECT,
+	})
+}
+
+func (c *Client) subscribe(kind string, events []C.es_event_type_t) error {
 	if c.client == nil {
 		return fmt.Errorf("client not initialized")
-	}
-
-	events := []C.es_event_type_t{
-		C.ES_EVENT_TYPE_NOTIFY_CONNECT,
 	}
 
 	result := C.es_subscribe(c.client, &events[0], C.uint32_t(len(events)))
 	if result != C.ES_RETURN_SUCCESS {
-		return fmt.Errorf("failed to subscribe to network events: %d", result)
+		return fmt.Errorf("failed to subscribe to %s events: %d", kind, result)
 	}
 
-	log.Println("✓ Subscribed to network events")
+	log.Printf("✓ Subscribed to %s events", kind)
 	return nil
 }
 
-// RespondToAuthEvent responds to an AUTH event (allow or deny)
-func (c *Client) RespondToAuthEvent(message *C.es_message_t, allow bool) error {
-	if c.client == nil {
-		return fmt.Errorf("client not initialized")
-	}
-
-	var result C.es_auth_result_t
-	if allow {
-		result = C.ES_AUTH_RESULT_ALLOW
-	} else {
-		result = C.ES_AUTH_RESULT_DENY
-	}
-
-	ret := C.es_respond_auth_result(c.client, message, result, false)
-	if ret != C.ES_RESPOND_RESULT_SUCCESS {
-		return fmt.Errorf("failed to respond to auth event: %d", ret)
-	}
-
-	return nil
-}
-
-// handleEvent processes an ESF event and converts it to api.Event
-func (c *Client) handleEvent(message *C.es_message_t) {
-	if message == nil {
-		return
-	}
-
-	var event *api.Event
-	var err error
-
-	switch message.event_type {
-	case C.ES_EVENT_TYPE_AUTH_EXEC, C.ES_EVENT_TYPE_NOTIFY_EXEC:
-		event, err = c.parseProcessEvent(message)
-	case C.ES_EVENT_TYPE_NOTIFY_EXIT:
-		event, err = c.parseProcessExitEvent(message)
-	case C.ES_EVENT_TYPE_AUTH_OPEN, C.ES_EVENT_TYPE_AUTH_CREATE:
-		event, err = c.parseFileEvent(message)
-	case C.ES_EVENT_TYPE_NOTIFY_WRITE, C.ES_EVENT_TYPE_NOTIFY_UNLINK:
-		event, err = c.parseFileEvent(message)
-	case C.ES_EVENT_TYPE_NOTIFY_CONNECT:
-		event, err = c.parseNetworkEvent(message)
-	default:
-		// Unknown event type
-		return
-	}
-
-	if err != nil {
-		log.Printf("Error parsing event: %v", err)
-		return
-	}
-
-	if event != nil {
-		select {
-		case c.eventChan <- event:
-		case <-c.stopChan:
-			return
-		default:
-			// Channel full, drop event
-			log.Println("Warning: Event channel full, dropping event")
+//export goEventHandler
+func goEventHandler(client *C.es_client_t, message *C.es_message_t) {
+	if isAuthEvent(message.event_type) {
+		if err := respondAllow(client, message); err != nil {
+			log.Printf("ESF: %v", err)
 		}
 	}
 
-	// For AUTH events, respond with ALLOW (policy evaluation happens in enforcer)
-	if c.isAuthEvent(message.event_type) {
-		c.RespondToAuthEvent(message, true)
+	globalClientMu.RLock()
+	c := globalClient
+	globalClientMu.RUnlock()
+	if c != nil {
+		c.handleEvent(message)
 	}
 }
 
-// isAuthEvent checks if an event type is an AUTH event
-func (c *Client) isAuthEvent(eventType C.es_event_type_t) bool {
+// handleEvent converts a message and hands it to the event channel. It never
+// blocks the ESF queue.
+func (c *Client) handleEvent(message *C.es_message_t) {
+	event := parseMessage(message)
+	if event == nil {
+		return
+	}
+
+	select {
+	case c.eventChan <- event:
+	case <-c.stopChan:
+	default:
+		log.Println("Warning: Event channel full, dropping event")
+	}
+}
+
+func respondAllow(client *C.es_client_t, message *C.es_message_t) error {
+	if ret := C.warmor_respond_allow(client, message); ret != C.ES_RESPOND_RESULT_SUCCESS {
+		return fmt.Errorf("failed to respond to auth event %d: result %d", message.event_type, ret)
+	}
+	return nil
+}
+
+func isAuthEvent(eventType C.es_event_type_t) bool {
 	return eventType == C.ES_EVENT_TYPE_AUTH_EXEC ||
 		eventType == C.ES_EVENT_TYPE_AUTH_OPEN ||
 		eventType == C.ES_EVENT_TYPE_AUTH_CREATE
 }
 
-// parseProcessEvent parses a process execution event
-func (c *Client) parseProcessEvent(message *C.es_message_t) (*api.Event, error) {
-	process := message.process
-
-	event := &api.Event{
-		Type:      api.EventTypeProcess,
-		PID:       uint32(C.audit_token_to_pid(process.audit_token)),
-		UID:       uint32(C.audit_token_to_euid(process.audit_token)),
-		GID:       uint32(C.audit_token_to_egid(process.audit_token)),
-		Timestamp: convertESTime(message.time),
+func parseMessage(message *C.es_message_t) *api.Event {
+	ts := time.Unix(int64(message.time.tv_sec), int64(message.time.tv_nsec))
+	switch message.event_type {
+	case C.ES_EVENT_TYPE_AUTH_EXEC:
+		return parseExec(message, ts)
+	case C.ES_EVENT_TYPE_AUTH_OPEN, C.ES_EVENT_TYPE_AUTH_CREATE,
+		C.ES_EVENT_TYPE_NOTIFY_WRITE, C.ES_EVENT_TYPE_NOTIFY_UNLINK:
+		return parseFile(message, ts)
+	case C.ES_EVENT_TYPE_NOTIFY_UIPC_CONNECT:
+		return parseUnixConnect(message, ts)
 	}
-
-	// Get executable path
-	if process.executable != nil && process.executable.path.data != nil {
-		event.Filename = C.GoString(process.executable.path.data)
-		// Extract comm from filename
-		event.Comm = extractCommFromPath(event.Filename)
-	}
-
-	return event, nil
+	return nil
 }
 
-// parseProcessExitEvent parses a process exit event
-func (c *Client) parseProcessExitEvent(message *C.es_message_t) (*api.Event, error) {
-	process := message.process
+// parseExec reads the new image from exec.target. message.process is the
+// caller before the image is replaced, so it does not describe the new one.
+func parseExec(message *C.es_message_t, ts time.Time) *api.Event {
+	target := C.warmor_exec_target(message)
+	pid, uid, gid := tokenIdentity(target.audit_token)
+	path, truncated := filePath(target.executable)
 
-	event := &api.Event{
-		Type:      api.EventTypeProcess,
-		PID:       uint32(C.audit_token_to_pid(process.audit_token)),
-		UID:       uint32(C.audit_token_to_euid(process.audit_token)),
-		GID:       uint32(C.audit_token_to_egid(process.audit_token)),
-		Timestamp: convertESTime(message.time),
+	var truncatedFields []string
+	if truncated {
+		truncatedFields = append(truncatedFields, "filename")
+	}
+	argc := uint32(C.warmor_exec_argc(message))
+	if argc > maxExecArgs {
+		argc = maxExecArgs
+		truncatedFields = append(truncatedFields, "process.args")
+	}
+	args := make([]string, 0, argc)
+	for i := uint32(0); i < argc; i++ {
+		args = append(args, esfString(C.warmor_exec_arg(message, C.uint32_t(i))))
 	}
 
-	if process.executable != nil && process.executable.path.data != nil {
-		event.Filename = C.GoString(process.executable.path.data)
-		event.Comm = extractCommFromPath(event.Filename)
-	}
-
-	return event, nil
-}
-
-// parseFileEvent parses a file operation event
-func (c *Client) parseFileEvent(message *C.es_message_t) (*api.Event, error) {
-	process := message.process
-
-	event := &api.Event{
-		Type:      api.EventTypeFile,
-		PID:       uint32(C.audit_token_to_pid(process.audit_token)),
-		UID:       uint32(C.audit_token_to_euid(process.audit_token)),
-		GID:       uint32(C.audit_token_to_egid(process.audit_token)),
-		Timestamp: convertESTime(message.time),
-	}
-
-	fileEvent := &api.FileEvent{
-		BaseEvent: api.BaseEvent{
-			Type:      api.EventTypeFile,
-			PID:       event.PID,
-			UID:       event.UID,
-			GID:       event.GID,
-			Timestamp: event.Timestamp,
+	comm := commFromPath(path)
+	return &api.Event{
+		Type:            api.EventTypeProcess,
+		PID:             pid,
+		UID:             uid,
+		GID:             gid,
+		Comm:            comm,
+		Filename:        path,
+		Timestamp:       ts,
+		PPID:            uint32(target.ppid),
+		TruncatedFields: truncatedFields,
+		Process: &api.ProcessEvent{
+			BaseEvent: api.BaseEvent{
+				Type:      api.EventTypeProcess,
+				PID:       pid,
+				UID:       uid,
+				GID:       gid,
+				Comm:      comm,
+				Timestamp: ts,
+			},
+			Filename: path,
+			Args:     args,
 		},
 	}
+}
 
-	// Extract file path based on event type
+func parseFile(message *C.es_message_t, ts time.Time) *api.Event {
+	var op string
 	switch message.event_type {
 	case C.ES_EVENT_TYPE_AUTH_OPEN:
-		if message.event.open.file != nil && message.event.open.file.path.data != nil {
-			fileEvent.Path = C.GoString(message.event.open.file.path.data)
-			fileEvent.Operation = "open"
-		}
+		op = "open"
 	case C.ES_EVENT_TYPE_AUTH_CREATE:
-		fileEvent.Operation = "create"
-		if f := C.get_create_destination_existing_file(message); f != nil && f.path.data != nil {
-			fileEvent.Path = C.GoString(f.path.data)
-		}
+		op = "create"
 	case C.ES_EVENT_TYPE_NOTIFY_WRITE:
-		fileEvent.Operation = "write"
-		if f := C.get_write_target(message); f != nil && f.path.data != nil {
-			fileEvent.Path = C.GoString(f.path.data)
-		}
+		op = "write"
 	case C.ES_EVENT_TYPE_NOTIFY_UNLINK:
-		fileEvent.Operation = "delete"
-		if f := C.get_unlink_target(message); f != nil && f.path.data != nil {
-			fileEvent.Path = C.GoString(f.path.data)
-		}
+		op = "delete"
 	}
 
-	event.File = fileEvent
-	return event, nil
+	path, truncated := messagePath(message)
+	pid, uid, gid := tokenIdentity(message.process.audit_token)
+	comm := processComm(message.process)
+	event := &api.Event{
+		Type:      api.EventTypeFile,
+		PID:       pid,
+		UID:       uid,
+		GID:       gid,
+		Comm:      comm,
+		Filename:  path,
+		Timestamp: ts,
+		PPID:      uint32(message.process.ppid),
+		File: &api.FileEvent{
+			BaseEvent: api.BaseEvent{
+				Type:      api.EventTypeFile,
+				PID:       pid,
+				UID:       uid,
+				GID:       gid,
+				Comm:      comm,
+				Timestamp: ts,
+			},
+			Operation: op,
+			Path:      path,
+		},
+	}
+	if truncated {
+		event.TruncatedFields = []string{"filename"}
+	}
+	return event
 }
 
-// parseNetworkEvent parses a network connection event
-func (c *Client) parseNetworkEvent(message *C.es_message_t) (*api.Event, error) {
-	process := message.process
-
+// parseUnixConnect reports a UNIX-socket connect. Hook matches the Linux
+// connect_unix hook so the same escape and streaming rules apply.
+func parseUnixConnect(message *C.es_message_t, ts time.Time) *api.Event {
+	path, truncated := messagePath(message)
+	pid, uid, gid := tokenIdentity(message.process.audit_token)
+	comm := processComm(message.process)
 	event := &api.Event{
 		Type:      api.EventTypeNetwork,
-		PID:       uint32(C.audit_token_to_pid(process.audit_token)),
-		UID:       uint32(C.audit_token_to_euid(process.audit_token)),
-		GID:       uint32(C.audit_token_to_egid(process.audit_token)),
-		Timestamp: convertESTime(message.time),
-	}
-
-	networkEvent := &api.NetworkEvent{
-		BaseEvent: api.BaseEvent{
-			Type:      api.EventTypeNetwork,
-			PID:       event.PID,
-			UID:       event.UID,
-			GID:       event.GID,
-			Timestamp: event.Timestamp,
+		PID:       pid,
+		UID:       uid,
+		GID:       gid,
+		Comm:      comm,
+		Filename:  path,
+		Timestamp: ts,
+		PPID:      uint32(message.process.ppid),
+		Hook:      "connect_unix",
+		Network: &api.NetworkEvent{
+			BaseEvent: api.BaseEvent{
+				Type:      api.EventTypeNetwork,
+				PID:       pid,
+				UID:       uid,
+				GID:       gid,
+				Comm:      comm,
+				Timestamp: ts,
+			},
+			Operation: "connect",
+			Protocol:  "unix",
 		},
-		Operation: "connect",
 	}
-
-	// Extract sockaddr from connect event
-	sa := C.get_connect_address(message)
-	if sa != nil {
-		switch sa.sa_family {
-		case C.AF_INET:
-			sin := (*C.struct_sockaddr_in)(unsafe.Pointer(sa))
-			port := uint16(C.ntohs(sin.sin_port))
-			addr := net.IP(C.GoBytes(unsafe.Pointer(&sin.sin_addr), 4))
-			networkEvent.RemoteAddr = addr.String()
-			networkEvent.RemotePort = port
-			networkEvent.Protocol = "tcp"
-		case C.AF_INET6:
-			sin6 := (*C.struct_sockaddr_in6)(unsafe.Pointer(sa))
-			port := uint16(C.ntohs(sin6.sin6_port))
-			addr := net.IP(C.GoBytes(unsafe.Pointer(&sin6.sin6_addr), 16))
-			networkEvent.RemoteAddr = addr.String()
-			networkEvent.RemotePort = port
-			networkEvent.Protocol = "tcp"
-		}
+	if truncated {
+		event.TruncatedFields = []string{"filename"}
 	}
-
-	event.Network = networkEvent
-	return event, nil
+	return event
 }
 
-// Helper functions
-
-func convertESTime(esTime C.uint64_t) time.Time {
-	timebaseOnce.Do(func() {
-		var numer, denom C.uint32_t
-		C.get_timebase_info(&numer, &denom)
-		timebaseNumer = uint32(numer)
-		timebaseDenom = uint32(denom)
-	})
-
-	// Convert Mach absolute time to nanoseconds
-	nanos := uint64(esTime) * uint64(timebaseNumer) / uint64(timebaseDenom)
-	return time.Unix(0, int64(nanos))
+// messagePath returns the path a message is about, with the truncation flag
+// ESF sets when the path did not fit.
+func messagePath(message *C.es_message_t) (string, bool) {
+	if f := C.warmor_message_file(message); f != nil {
+		return filePath(f)
+	}
+	var name C.es_string_token_t
+	if dir := C.warmor_create_dir(message, &name); dir != nil {
+		dirPath, truncated := filePath(dir)
+		return createPath(dirPath, esfString(name)), truncated
+	}
+	return "", false
 }
 
-func extractCommFromPath(path string) string {
-	// Extract command name from full path
-	for i := len(path) - 1; i >= 0; i-- {
-		if path[i] == '/' {
-			return path[i+1:]
-		}
-	}
-	return path
+func tokenIdentity(token C.audit_token_t) (pid, uid, gid uint32) {
+	return uint32(C.audit_token_to_pid(token)),
+		uint32(C.audit_token_to_euid(token)),
+		uint32(C.audit_token_to_egid(token))
 }
 
-//export goEventHandler
-func goEventHandler(message *C.es_message_t) {
-	globalClientMu.RLock()
-	c := globalClient
-	globalClientMu.RUnlock()
-	if c == nil {
-		return
+func processComm(process *C.es_process_t) string {
+	path, _ := filePath(process.executable)
+	return commFromPath(path)
+}
+
+func filePath(f *C.es_file_t) (string, bool) {
+	if f == nil {
+		return "", false
 	}
-	c.handleEvent(message)
+	return esfString(f.path), bool(f.path_truncated)
+}
+
+func esfString(tok C.es_string_token_t) string {
+	if tok.data == nil {
+		return ""
+	}
+	return C.GoStringN(tok.data, C.int(tok.length))
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 
 	"github.com/yasindce1998/warmor/internal/platform/esf"
 	"github.com/yasindce1998/warmor/pkg/api"
@@ -16,6 +17,7 @@ type DarwinPlatform struct {
 	esfClient *esf.Client
 	eventChan chan<- *api.Event
 	stopChan  chan struct{}
+	stopOnce  sync.Once
 }
 
 // NewDarwinPlatform creates a new macOS platform
@@ -57,22 +59,21 @@ func (p *DarwinPlatform) Start(ctx context.Context, eventChan chan<- *api.Event)
 		return fmt.Errorf("start ESF client: %w", err)
 	}
 
-	// Subscribe to process events
-	log.Println("Subscribing to process events...")
-	if err := p.esfClient.SubscribeToProcessEvents(); err != nil {
-		log.Printf("Warning: Failed to subscribe to process events: %v", err)
+	subscriptions := []struct {
+		name      string
+		subscribe func() error
+	}{
+		{"process", p.esfClient.SubscribeToProcessEvents},
+		{"file", p.esfClient.SubscribeToFileEvents},
+		// ESF has no IP socket events; this covers UNIX-socket connects only.
+		{"UNIX-socket connect", p.esfClient.SubscribeToNetworkEvents},
 	}
-
-	// Subscribe to file events
-	log.Println("Subscribing to file events...")
-	if err := p.esfClient.SubscribeToFileEvents(); err != nil {
-		log.Printf("Warning: Failed to subscribe to file events: %v", err)
-	}
-
-	// Subscribe to network events
-	log.Println("Subscribing to network events...")
-	if err := p.esfClient.SubscribeToNetworkEvents(); err != nil {
-		log.Printf("Warning: Failed to subscribe to network events: %v", err)
+	for _, sub := range subscriptions {
+		log.Printf("Subscribing to %s events...", sub.name)
+		if err := sub.subscribe(); err != nil {
+			_ = p.esfClient.Stop()
+			return fmt.Errorf("subscribe to %s events: %w", sub.name, err)
+		}
 	}
 
 	log.Println("✓ macOS platform started successfully")
@@ -81,7 +82,7 @@ func (p *DarwinPlatform) Start(ctx context.Context, eventChan chan<- *api.Event)
 }
 
 func (p *DarwinPlatform) Stop() error {
-	close(p.stopChan)
+	p.stopOnce.Do(func() { close(p.stopChan) })
 	if p.esfClient != nil {
 		return p.esfClient.Stop()
 	}
@@ -96,12 +97,15 @@ func (p *DarwinPlatform) Close() error {
 }
 
 func (p *DarwinPlatform) Capabilities() Capabilities {
-	// ESF provides full monitoring and enforcement
 	return Capabilities{
-		ProcessMonitoring: true, // ESF process events
-		FileMonitoring:    true, // ESF file events
-		NetworkMonitoring: true, // ESF network events
-		Enforcement:       true, // ESF AUTH events can block
+		ProcessMonitoring: true, // ESF AUTH_EXEC events
+		FileMonitoring:    true, // ESF open/create/write/unlink events
+		// ESF reports UNIX-domain socket connects only; there are no TCP or
+		// UDP events, so IP network monitoring is not available.
+		NetworkMonitoring: false,
+		// The enforcer terminates the offending process. ESF AUTH events are
+		// still answered ALLOW; the daemon does not deny in the kernel path.
+		Enforcement: true,
 	}
 }
 

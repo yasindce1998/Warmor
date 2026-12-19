@@ -415,8 +415,7 @@ Application → Syscall → ESF Hook → ESF Client → warmor Daemon → WASM �
 
 **Implementation Files:**
 - `internal/platform/darwin.go` - Platform implementation
-- `internal/platform/esf/client.go` - ESF client
-- `internal/platform/esf/bridge.c` - C bridge
+- `internal/platform/esf/client.go` - ESF client (cgo)
 - `macos/SystemExtension/` - System Extension config
 
 **Documentation:** [PLATFORM_MACOS.md](PLATFORM_MACOS.md)
