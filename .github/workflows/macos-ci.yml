@@ -61,3 +61,20 @@ jobs:
             echo "::error::Coverage ${COVERAGE}% is below 40% threshold"
             exit 1
           fi
+
+  esf-compile:
+    # Type-checks the cgo ESF client against the runner's macOS SDK. It does
+    # not run ESF: entitlements and a System Extension are required for that.
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.12'
+
+      - name: Vet the cgo ESF backend against the macOS SDK
+        run: CGO_ENABLED=1 go vet ./internal/platform/esf ./internal/platform
