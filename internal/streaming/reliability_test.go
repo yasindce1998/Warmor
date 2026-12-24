@@ -173,6 +173,61 @@ func TestPipelineLateTimerDuringCleanDrainIsNotAnError(t *testing.T) {
 	}
 }
 
+// releaseSink ignores cancellation while blocked in Write, so the only loss is
+// in the sink queue after the shared shutdown budget expires.
+type releaseSink struct {
+	mockSink
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *releaseSink) Write(ctx context.Context, event *SecurityEvent) error {
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return s.mockSink.Write(ctx, event)
+}
+
+func (s *releaseSink) Flush(context.Context) error { return nil }
+
+func TestPipelineSinkShutdownDropsFailClose(t *testing.T) {
+	sink := &releaseSink{started: make(chan struct{}, 1), release: make(chan struct{})}
+	p := NewPipeline(PipelineConfig{
+		Sinks: []Sink{sink}, SinkBufferSize: 8,
+		WriteTimeout: time.Hour, ShutdownTimeout: 20 * time.Millisecond,
+	})
+	p.Emit(&api.Event{PID: 1}, nil)
+	<-sink.started
+	for i := 2; i <= 4; i++ {
+		p.Emit(&api.Event{PID: uint32(i)}, nil)
+	}
+	waitFor(t, func() bool { return p.Stats().EventsEmitted == 4 })
+	// Give the worker a moment to pick the first event and queue the rest.
+	waitFor(t, func() bool { return p.Stats().Sinks[0].Pending == 3 })
+
+	done := make(chan error, 1)
+	go func() { done <- p.Close() }()
+	<-p.ctx.Done()
+	close(sink.release)
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Close = %v, want deadline exceeded after sink queue drops", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	s := p.Stats()
+	if s.ShutdownDropped != 0 || s.SinkErrors != 0 || s.EventsDropped != 0 {
+		t.Fatalf("unexpected ingress/sink error accounting: %+v", s)
+	}
+	if s.Sinks[0].ShutdownDropped != 3 || s.Sinks[0].Written != 1 {
+		t.Fatalf("sink accounting = %+v, want written=1 shutdownDropped=3", s.Sinks[0])
+	}
+}
+
 type flushBlockingSink struct {
 	mockSink
 	started chan struct{}

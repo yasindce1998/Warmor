@@ -1,0 +1,70 @@
+{{- if .Values.webhook.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "warmor.webhookName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: controller
+spec:
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 443
+      targetPort: webhook
+      protocol: TCP
+  selector:
+    {{- include "warmor.selectorLabels" . | nindent 4 }}
+    component: controller
+{{- if .Values.webhook.certManager.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "warmor.webhookName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: controller
+spec:
+  secretName: {{ include "warmor.webhookTLSSecretName" . }}
+  dnsNames:
+    - {{ include "warmor.webhookName" . }}.{{ .Release.Namespace }}.svc
+    - {{ include "warmor.webhookName" . }}.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    {{- toYaml .Values.webhook.certManager.issuerRef | nindent 4 }}
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ include "warmor.webhookConfigName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: controller
+  {{- if .Values.webhook.certManager.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ printf "%s/%s" .Release.Namespace (include "warmor.webhookName" .) | quote }}
+  {{- end }}
+webhooks:
+  - name: warmorpolicies.warmor.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: {{ .Values.webhook.failurePolicy }}
+    timeoutSeconds: 5
+    matchPolicy: Equivalent
+    clientConfig:
+      service:
+        name: {{ include "warmor.webhookName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-warmor-io-v1alpha1-warmorpolicies
+        port: 443
+      {{- if not .Values.webhook.certManager.enabled }}
+      caBundle: {{ .Values.webhook.caBundle | quote }}
+      {{- end }}
+    rules:
+      - apiGroups: ["warmor.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["warmorpolicies"]
+        scope: Namespaced
+{{- end }}

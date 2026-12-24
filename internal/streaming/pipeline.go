@@ -184,7 +184,9 @@ func (p *Pipeline) Close() error {
 	timer.Stop()
 
 	var errs []error
+	var sinkShutdownDropped uint64
 	for _, w := range p.workers {
+		sinkShutdownDropped += w.shutdownDropped.Load()
 		if w.closeErr != nil {
 			errs = append(errs, w.closeErr)
 		}
@@ -193,9 +195,10 @@ func (p *Pipeline) Close() error {
 	// its outcome. A late timer (e.g. during a slow final fsync after every
 	// accepted event was already written and every sink closed) must not turn a
 	// clean drain into a failure. Only report an exhausted budget when it
-	// actually shed accepted work or a sink reported an error.
+	// actually shed accepted work (at ingress or in a sink queue) or a sink
+	// reported an error.
 	if p.ctx.Err() != nil &&
-		(p.stats.shutdownDropped.Load() != 0 || p.stats.sinkErrors.Load() != 0 || len(errs) != 0) {
+		(p.stats.shutdownDropped.Load() != 0 || sinkShutdownDropped != 0 || p.stats.sinkErrors.Load() != 0 || len(errs) != 0) {
 		errs = append(errs, fmt.Errorf("shutdown budget exhausted: %w", context.DeadlineExceeded))
 	}
 	p.cancel()

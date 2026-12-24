@@ -1,0 +1,212 @@
+{{- if .Values.server.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "warmor.serverName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: server
+automountServiceAccountToken: false
+---
+# Single-writer durable state. ReadWriteOnce only: the server uses a local
+# snapshot lock and is not an HA/replicated backend.
+{{- if not .Values.server.state.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "warmor.serverStateName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: server
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.server.state.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.state.size }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "warmor.serverName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: server
+spec:
+  replicas: 1
+  # One writer for the state snapshot and its lock file; a second replica
+  # would fight over both.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "warmor.selectorLabels" . | nindent 6 }}
+      component: server
+  template:
+    metadata:
+      {{- if gt (int .Values.server.metricsPort) 0 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.server.metricsPort | quote }}
+        prometheus.io/path: "/metrics"
+      {{- end }}
+      labels:
+        {{- include "warmor.selectorLabels" . | nindent 8 }}
+        component: server
+    spec:
+      serviceAccountName: {{ include "warmor.serverName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: {{ include "warmor.image" (dict "image" .Values.server.image "version" .Chart.AppVersion) | quote }}
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: WARMOR_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.jwtSecretName | quote }}
+                  key: jwt-secret
+          args:
+            - "-addr"
+            - ":8443"
+            - "-tls-cert"
+            - "/etc/warmor-server/tls/tls.crt"
+            - "-tls-key"
+            - "/etc/warmor-server/tls/tls.key"
+            - "-ca-cert"
+            - "/etc/warmor-server/tls/ca.crt"
+            - "-state-file"
+            - "/var/lib/warmor-server/state.json"
+            - "-health-address"
+            - ":9090"
+            {{- if gt (int .Values.server.metricsPort) 0 }}
+            - "-metrics-port"
+            - {{ .Values.server.metricsPort | quote }}
+            {{- end }}
+            {{- if .Values.server.verifyKeyConfigMap }}
+            - "-verify-key"
+            - "/etc/warmor-server/verify/policy-signing.pub"
+            {{- end }}
+            {{- if .Values.server.policyDirClaimName }}
+            - "-policy-dir"
+            - "/srv/warmor-policies"
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+            - name: health
+              containerPort: 9090
+              protocol: TCP
+            {{- if gt (int .Values.server.metricsPort) 0 }}
+            - name: metrics
+              containerPort: {{ .Values.server.metricsPort }}
+              protocol: TCP
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            failureThreshold: 30
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 30
+          # Local process readiness only: not fleet health or policy activation.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/warmor-server
+            - name: tls
+              mountPath: /etc/warmor-server/tls
+              readOnly: true
+            {{- if .Values.server.verifyKeyConfigMap }}
+            - name: verify-key
+              mountPath: /etc/warmor-server/verify
+              readOnly: true
+            {{- end }}
+            {{- if .Values.server.policyDirClaimName }}
+            - name: policy-dir
+              mountPath: /srv/warmor-policies
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ default (include "warmor.serverStateName" .) .Values.server.state.existingClaim }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.server.tlsSecretName | quote }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+              - key: ca.crt
+                path: ca.crt
+        {{- if .Values.server.verifyKeyConfigMap }}
+        - name: verify-key
+          configMap:
+            name: {{ .Values.server.verifyKeyConfigMap | quote }}
+            items:
+              - key: policy-signing.pub
+                path: policy-signing.pub
+        {{- end }}
+        {{- if .Values.server.policyDirClaimName }}
+        - name: policy-dir
+          persistentVolumeClaim:
+            claimName: {{ .Values.server.policyDirClaimName | quote }}
+            readOnly: true
+        {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "warmor.serverName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: server
+spec:
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+      protocol: TCP
+  selector:
+    {{- include "warmor.selectorLabels" . | nindent 4 }}
+    component: server
+{{- end }}

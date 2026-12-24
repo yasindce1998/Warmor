@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yasindce1998/warmor/internal/crypto"
@@ -41,6 +43,13 @@ type Server struct {
 	policyDir       string
 	assignmentTrust assignment.Trust
 	telemetry       *TelemetryStore
+	healthAddr      string
+	healthServer    *http.Server
+
+	// ready is local process readiness for the optional health listener:
+	// Start succeeded and the server has not begun shutting down. It is not
+	// fleet health, policy activation, or a durability guarantee.
+	ready atomic.Bool
 
 	// Background loop lifecycle; stopped by Shutdown.
 	staleInterval time.Duration
@@ -83,6 +92,10 @@ type ServerConfig struct {
 	// AssignmentTrust disables telemetry attribution/report verdicts: the legacy
 	// assignment domain does not prove authorization for signed deployments.
 	Telemetry *TelemetryStore
+	// HealthAddr optionally enables a plain-HTTP listener serving /health and
+	// /ready for Kubernetes probes. Empty disables it. It serves no policy or
+	// admin data and must still be protected by network policy.
+	HealthAddr string
 }
 
 // NewServer creates a policy management server.
@@ -114,6 +127,7 @@ func NewServer(cfg ServerConfig) *Server {
 		insecure:        cfg.Insecure,
 		policyDir:       cfg.PolicyDir,
 		assignmentTrust: cloneAssignmentTrust(cfg.AssignmentTrust),
+		healthAddr:      cfg.HealthAddr,
 
 		staleInterval: 30 * time.Second,
 		stop:          make(chan struct{}),
@@ -185,6 +199,36 @@ func (s *Server) Rollouts() *RolloutManager {
 	return s.rollouts
 }
 
+// healthMux serves unauthenticated local liveness and readiness probes. It
+// exposes no fleet, policy or admin state.
+func (s *Server) healthMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if !s.ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready\n"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ready\n"))
+	})
+	return mux
+}
+
 // Start begins listening and serving. Blocks until shutdown. It refuses to
 // serve without authentication unless the server is in insecure mode.
 func (s *Server) Start() error {
@@ -204,8 +248,39 @@ func (s *Server) Start() error {
 		s.loopMu.Unlock()
 		return nil
 	}
+	var healthListener net.Listener
+	if s.healthAddr != "" {
+		ln, err := net.Listen("tcp", s.healthAddr)
+		if err != nil {
+			s.loopMu.Unlock()
+			return fmt.Errorf("listen health: %w", err)
+		}
+		healthListener = ln
+		s.healthServer = &http.Server{
+			Handler:           s.healthMux(),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       5 * time.Second,
+			WriteTimeout:      5 * time.Second,
+			IdleTimeout:       time.Minute,
+		}
+	}
+	healthServer := s.healthServer
 	s.loops.Add(1)
 	s.loopMu.Unlock()
+	if healthServer != nil {
+		go func() {
+			if err := healthServer.Serve(healthListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("policy server health listener: %v", err)
+			}
+		}()
+	}
+	s.ready.Store(true)
+	defer func() {
+		s.ready.Store(false)
+		if healthServer != nil {
+			_ = healthServer.Close()
+		}
+	}()
 	go s.staleLoop()
 
 	if s.tlsConfig != nil {
@@ -229,14 +304,21 @@ func (s *Server) Start() error {
 
 // Shutdown gracefully stops the server and its background loops.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.ready.Store(false)
 	s.loopMu.Lock()
 	if !s.stopped {
 		s.stopped = true
 		close(s.stop)
 	}
+	healthServer := s.healthServer
 	s.loopMu.Unlock()
 
 	err := s.httpServer.Shutdown(ctx)
+	if healthServer != nil {
+		if herr := healthServer.Shutdown(ctx); herr != nil && err == nil {
+			err = herr
+		}
+	}
 	s.loops.Wait()
 	return err
 }

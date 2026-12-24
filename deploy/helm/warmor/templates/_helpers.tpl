@@ -76,11 +76,63 @@ Create the name of the priority class to use
 {{- end -}}
 {{- end -}}
 
+{{/*
+Append a resource suffix while keeping the complete DNS label within 63
+characters. Truncation happens on the base name, never on the suffix, so
+suffixed resources remain distinguishable for long release names.
+*/}}
+{{- define "warmor.fullnameWithSuffix" -}}
+{{- $suffix := default "" .suffix -}}
+{{- $max := int (sub 63 (len $suffix)) -}}
+{{- $base := .root | trunc $max | trimSuffix "-" -}}
+{{- printf "%s%s" $base $suffix -}}
+{{- end -}}
+
+{{- define "warmor.metricsServiceName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-metrics") -}}
+{{- end -}}
+
+{{- define "warmor.controllerName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-controller") -}}
+{{- end -}}
+
+{{- define "warmor.serverName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-server") -}}
+{{- end -}}
+
+{{- define "warmor.serverStateName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-server-state") -}}
+{{- end -}}
+
+{{- define "warmor.webhookName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-webhook") -}}
+{{- end -}}
+
+{{- define "warmor.webhookTLSSecretName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-webhook-tls") -}}
+{{- end -}}
+
+{{- define "warmor.webhookConfigName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-warmorpolicy") -}}
+{{- end -}}
+
+{{- define "warmor.nodeReceiptsName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-node-receipts") -}}
+{{- end -}}
+
+{{- define "warmor.receiptsServiceName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-controller-receipts") -}}
+{{- end -}}
+
+{{- define "warmor.grafanaDashboardName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-grafana-dashboard") -}}
+{{- end -}}
+
 {{- define "warmor.effectivePolicyName" -}}
 {{- if .Values.controller.signedPublication.enabled -}}
-{{- printf "%s-signed-policy" (include "warmor.fullname" .) -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-signed-policy") -}}
 {{- else -}}
-{{- printf "%s-effective-policy" (include "warmor.fullname" .) -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-effective-policy") -}}
 {{- end -}}
 {{- end -}}
 
@@ -89,7 +141,27 @@ Create the name of the priority class to use
 {{- fail "policy.yaml is ignored by this chart: compile a binary and use policy.existingConfigMap (or make deploy-audit DRY_RUN=true)" -}}
 {{- end -}}
 {{- if .Values.webhook.enabled -}}
-{{- fail "webhook.enabled is unsupported: no admission webhook handler exists" -}}
+{{- if not .Values.controller.enabled -}}
+{{- fail "webhook.enabled requires controller.enabled (the controller serves the admission handler)" -}}
+{{- end -}}
+{{- if not (or .Values.webhook.certManager.enabled .Values.webhook.existingSecret) -}}
+{{- fail "webhook.enabled requires webhook.certManager.enabled or webhook.existingSecret (tls.crt/tls.key)" -}}
+{{- end -}}
+{{- if and (not .Values.webhook.certManager.enabled) (empty .Values.webhook.caBundle) -}}
+{{- fail "webhook.enabled requires webhook.caBundle (base64 PEM CA) when cert-manager is disabled" -}}
+{{- end -}}
+{{- if and .Values.webhook.certManager.enabled (empty .Values.webhook.certManager.issuerRef) -}}
+{{- fail "webhook.certManager.enabled requires webhook.certManager.issuerRef" -}}
+{{- end -}}
+{{- if and .Values.webhook.certManager.enabled .Values.webhook.existingSecret -}}
+{{- fail "webhook.certManager.enabled and webhook.existingSecret are mutually exclusive: cert-manager writes its own Secret" -}}
+{{- end -}}
+{{- if eq (int .Values.webhook.port) 9091 -}}
+{{- fail "webhook.port conflicts with the controller probes/metrics listener on 9091; choose another webhook.port" -}}
+{{- end -}}
+{{- if and .Values.controller.nodeReceipts.enabled (eq (int .Values.webhook.port) 9443) -}}
+{{- fail "webhook.port conflicts with the node receipts listener on 9443; choose another webhook.port" -}}
+{{- end -}}
 {{- end -}}
 {{- if and .Values.daemon.auditMode (or .Values.daemon.lsmEnforce .Values.daemon.defaultDeny) -}}
 {{- fail "auditMode cannot be combined with lsmEnforce/defaultDeny; select one posture" -}}
@@ -105,6 +177,22 @@ Create the name of the priority class to use
 {{- end -}}
 {{- if and .Values.controller.enabled .Values.policy.existingConfigMap -}}
 {{- fail "controller.enabled and policy.existingConfigMap are mutually exclusive" -}}
+{{- end -}}
+{{- if .Values.server.enabled -}}
+{{- if .Values.controller.enabled -}}
+{{- fail "server.enabled and controller.enabled are mutually exclusive: the daemon has one policy source" -}}
+{{- end -}}
+{{- if .Values.policy.existingConfigMap -}}
+{{- fail "server.enabled and policy.existingConfigMap are mutually exclusive" -}}
+{{- end -}}
+{{- if or (empty .Values.server.tlsSecretName) (empty .Values.server.jwtSecretName) (empty .Values.server.agentTLSSecretName) -}}
+{{- fail "server.enabled requires server.tlsSecretName, server.jwtSecretName and server.agentTLSSecretName" -}}
+{{- end -}}
+{{- if gt (int .Values.server.metricsPort) 0 -}}
+{{- if or (eq (int .Values.server.metricsPort) 8443) (eq (int .Values.server.metricsPort) 9090) -}}
+{{- fail "server.metricsPort conflicts with the server API (8443) or health listener (9090)" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- with .Values.controller.signedPublication -}}
 {{- if and (or .writerIdentity .configMapUID) (not (and .enabled .writerIdentity .configMapUID)) -}}

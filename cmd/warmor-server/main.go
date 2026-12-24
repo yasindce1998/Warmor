@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/yasindce1998/warmor/internal/crypto"
 	"github.com/yasindce1998/warmor/internal/crypto/assignment"
 	"github.com/yasindce1998/warmor/internal/metrics"
 	"github.com/yasindce1998/warmor/internal/policyserver"
+	"github.com/yasindce1998/warmor/internal/version"
 )
 
 var (
@@ -32,16 +34,23 @@ var (
 	stateMaxWASMBytes   = flag.Int64("state-max-wasm-bytes", 128<<20, "Maximum total retained policy WASM bytes")
 	stateMaxAgents      = flag.Int("state-max-agents", 10000, "Maximum retained agent registrations")
 	assignmentTrustFile = flag.String("assignment-trust-file", "", "Enable externally signed deployment relay with public assignment trust JSON (requires --verify-key and durable --state-file; no private signing keys)")
+	healthAddr          = flag.String("health-address", "", "Plain-HTTP listen address for unauthenticated /health and /ready probes (empty = disabled; serves no policy or admin data)")
+	showVersion         = flag.Bool("version", false, "Print version and exit")
 )
 
 func main() {
 	flag.Parse()
+	if *showVersion {
+		log.Printf("warmor-server %s", version.Version)
+		return
+	}
 
 	cfg := policyserver.ServerConfig{
 		Addr:           *addr,
 		PolicyDir:      *policyDir,
 		Insecure:       *insecure,
 		DriftThreshold: *driftThreshold,
+		HealthAddr:     *healthAddr,
 	}
 
 	if *jwtSecret == "" {
@@ -162,20 +171,29 @@ func main() {
 		}()
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigChan)
 
-	go func() {
-		<-sigChan
+	started := make(chan error, 1)
+	go func() { started <- srv.Start() }()
+
+	select {
+	case err := <-started:
+		if err != nil {
+			log.Fatalf("policy server: %v", err)
+		}
+	case <-sigChan:
 		log.Println("shutting down policy server...")
-		_ = srv.Shutdown(ctx)
-		cancel()
-	}()
-
-	if err := srv.Start(); err != nil {
-		log.Fatalf("policy server: %v", err)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shutdownErr := srv.Shutdown(shutdownCtx)
+		shutdownCancel()
+		startErr := <-started
+		if shutdownErr != nil {
+			log.Printf("policy server shutdown: %v", shutdownErr)
+		}
+		if startErr != nil {
+			log.Printf("policy server: %v", startErr)
+		}
 	}
 }

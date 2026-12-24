@@ -207,10 +207,61 @@ alerting:
       for: 5m
       severity: warning
 
+# Standalone policy server (warmor-server). Optional control plane for
+# server-managed agents: mTLS for agents, JWT for admin APIs and durable
+# single-writer state. Not HA: one local state file on a ReadWriteOnce volume.
+# Provision the referenced Secrets/ConfigMaps before enabling:
+#   - tlsSecretName: server tls.crt/tls.key and the ca.crt that signed agent certs
+#   - jwtSecretName: key "jwt-secret" (HMAC secret for admin/agent JWTs)
+#   - agentTLSSecretName: ca.crt, agent.crt, agent.key mounted by every daemon
+server:
+  enabled: false
+  image:
+    repository: ghcr.io/yasindce1998/warmor-server
+    tag: "latest"
+    digest: ""
+    pullPolicy: IfNotPresent
+  tlsSecretName: ""
+  jwtSecretName: ""
+  agentTLSSecretName: ""
+  # Optional ConfigMap key "policy-signing.pub" (Ed25519 PKIX PEM); when set,
+  # uploads without a valid detached signature are refused by the server.
+  verifyKeyConfigMap: ""
+  state:
+    existingClaim: ""
+    size: 1Gi
+    storageClassName: ""
+  # Optional existing ReadWriteOnce PVC mounted at /srv/warmor-policies and
+  # passed as --policy-dir so the admin API can load WASM files by path.
+  policyDirClaimName: ""
+  # Node-local host path where each daemon persists the last downloaded policy.
+  agentStateHostPath: /var/lib/warmor
+  pollInterval: 30s
+  # Prometheus metrics for the server itself (fleet drift gauges); 0 disables.
+  metricsPort: 9091
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+# Validating admission webhook for WarmorPolicy CREATE/UPDATE. It rejects
+# invalid policies at apply time with the same validation the controller and
+# daemon use. Requires controller.enabled (the controller serves the handler).
+# It is not a Pod admission controller and does not evaluate spec.selector.
 webhook:
   enabled: false
   port: 9443
+  # Ignore keeps API writes available when the controller is down (invalid CRs
+  # still land and report phase=Error). Fail rejects WarmorPolicy writes while
+  # the webhook is unavailable.
+  failurePolicy: Ignore
+  # Operator-provisioned Secret with tls.crt/tls.key; required unless
+  # certManager.enabled. webhook.caBundle (base64 PEM CA) is also required then.
+  existingSecret: ""
+  caBundle: ""
   certManager:
     enabled: false
     issuerRef: {}
-  caBundle: ""

@@ -212,6 +212,79 @@ func TestMergeDenyWins(t *testing.T) {
 	}
 }
 
+func TestMergeDenyWinsRetainsEnforcingDenyMode(t *testing.T) {
+	rule := func(action, mode string) RuleYAML {
+		return RuleYAML{
+			Name:  "nginx-exec",
+			Event: "process",
+			Conditions: ConditionsYAML{
+				All: []map[string]any{{"path": map[string]any{"eq": "/usr/sbin/nginx"}}},
+			},
+			Action: action,
+			Mode:   mode,
+		}
+	}
+	tests := []struct {
+		name     string
+		first    RuleYAML
+		second   RuleYAML
+		wantMode string
+	}{
+		{"audit deny then enforcing deny", rule("deny", "audit"), rule("deny", ""), ""},
+		{"enforcing deny then audit deny", rule("deny", ""), rule("deny", "audit"), ""},
+		{"allow then audit deny", rule("allow", ""), rule("deny", "audit"), "audit"},
+		{"audit deny then allow", rule("deny", "audit"), rule("allow", ""), "audit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &PolicyYAML{Name: "a", Version: 1, DefaultAction: "deny", Rules: []RuleYAML{tt.first}}
+			b := &PolicyYAML{Name: "b", Version: 1, DefaultAction: "deny", Rules: []RuleYAML{tt.second}}
+			result, err := Merge([]*PolicyYAML{a, b}, []string{"a.yaml", "b.yaml"}, MergeOptions{Strategy: "deny-wins"})
+			if err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			if len(result.Policy.Rules) != 1 {
+				t.Fatalf("rules = %d, want 1", len(result.Policy.Rules))
+			}
+			got := result.Policy.Rules[0]
+			if got.Action != "deny" || got.Mode != tt.wantMode {
+				t.Errorf("rule = action:%q mode:%q, want action:deny mode:%q", got.Action, got.Mode, tt.wantMode)
+			}
+		})
+	}
+}
+
+func TestMergeIntersectionOrderIsDeterministic(t *testing.T) {
+	rules := make([]RuleYAML, 0, 6)
+	for _, path := range []string{"/a", "/b", "/c", "/d", "/e", "/f"} {
+		rules = append(rules, RuleYAML{
+			Name:  "rule-" + path[1:],
+			Event: "process",
+			Conditions: ConditionsYAML{
+				All: []map[string]any{{"path": map[string]any{"eq": path}}},
+			},
+			Action: "deny",
+		})
+	}
+	a := &PolicyYAML{Name: "a", Version: 1, DefaultAction: "deny", Rules: rules}
+	b := &PolicyYAML{Name: "b", Version: 1, DefaultAction: "deny", Rules: rules}
+	want := []string{"rule-a", "rule-b", "rule-c", "rule-d", "rule-e", "rule-f"}
+	for i := 0; i < 50; i++ {
+		result, err := Merge([]*PolicyYAML{a, b}, []string{"a.yaml", "b.yaml"}, MergeOptions{Strategy: "intersection"})
+		if err != nil {
+			t.Fatalf("Merge: %v", err)
+		}
+		if len(result.Policy.Rules) != len(want) {
+			t.Fatalf("rules = %d, want %d", len(result.Policy.Rules), len(want))
+		}
+		for j, r := range result.Policy.Rules {
+			if r.Name != want[j] {
+				t.Fatalf("iteration %d: rule %d = %q, want %q", i, j, r.Name, want[j])
+			}
+		}
+	}
+}
+
 func TestMergeStrictestDefaultAction(t *testing.T) {
 	a := &PolicyYAML{Name: "a", Version: 1, DefaultAction: "log", Rules: []RuleYAML{
 		{Name: "r1", Event: "process", Conditions: ConditionsYAML{All: []map[string]any{{"path": map[string]any{"eq": "/a"}}}}, Action: "allow"},

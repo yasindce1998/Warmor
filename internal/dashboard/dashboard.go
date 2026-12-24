@@ -74,7 +74,10 @@ func (h *Handler) Publish(e Event) {
 func (h *Handler) History() []Event {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	return h.historyLocked()
+}
 
+func (h *Handler) historyLocked() []Event {
 	if len(h.ring) < h.ringCap {
 		out := make([]Event, len(h.ring))
 		copy(out, h.ring)
@@ -120,20 +123,13 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	ch := make(chan Event, 64)
+	// Send historical events and register the live subscription under the same
+	// lock. A concurrent Publish lands in either the history snapshot or the
+	// live channel, never both (and never neither).
+	ch, history := h.subscribeSSE()
+	defer h.unsubscribeSSE(ch)
 
-	h.mu.Lock()
-	h.clients[ch] = struct{}{}
-	h.mu.Unlock()
-
-	defer func() {
-		h.mu.Lock()
-		delete(h.clients, ch)
-		h.mu.Unlock()
-	}()
-
-	// Send historical events
-	for _, e := range h.History() {
+	for _, e := range history {
 		writeSSEEvent(w, e)
 	}
 	flusher.Flush()
@@ -148,6 +144,20 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+func (h *Handler) subscribeSSE() (chan Event, []Event) {
+	ch := make(chan Event, 64)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clients[ch] = struct{}{}
+	return ch, h.historyLocked()
+}
+
+func (h *Handler) unsubscribeSSE(ch chan Event) {
+	h.mu.Lock()
+	delete(h.clients, ch)
+	h.mu.Unlock()
 }
 
 func writeSSEEvent(w http.ResponseWriter, e Event) {

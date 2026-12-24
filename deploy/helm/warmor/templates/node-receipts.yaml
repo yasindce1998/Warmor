@@ -4,7 +4,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 rules:
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
@@ -17,20 +17,20 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "warmor.fullname" . }}-controller
+    name: {{ include "warmor.controllerName" . }}
     namespace: {{ .Release.Namespace }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -47,20 +47,20 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "warmor.fullname" . }}-node-receipts
+  name: {{ include "warmor.nodeReceiptsName" . }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "warmor.fullname" . }}-controller
+    name: {{ include "warmor.controllerName" . }}
     namespace: {{ .Release.Namespace }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller-receipts
+  name: {{ include "warmor.receiptsServiceName" . }}
 spec:
   selector:
     {{- include "warmor.selectorLabels" . | nindent 4 }}

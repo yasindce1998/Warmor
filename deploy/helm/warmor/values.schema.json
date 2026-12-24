@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "daemon", "hostPaths", "controller", "nodeSelector"],
+  "required": ["image", "daemon", "hostPaths", "controller", "nodeSelector", "server"],
   "definitions": {
     "image": {
       "type": "object", "additionalProperties": false,
@@ -74,7 +74,47 @@
       "properties": {"kubernetes.io/os": {"const": "linux"}, "kubernetes.io/arch": {"const": "amd64"}},
       "additionalProperties": {"type": "string"}
     },
-    "webhook": {"type": "object", "properties": {"enabled": {"const": false}}},
+    "server": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"$ref": "#/definitions/image"},
+        "tlsSecretName": {"type": "string"},
+        "jwtSecretName": {"type": "string"},
+        "agentTLSSecretName": {"type": "string"},
+        "verifyKeyConfigMap": {"type": "string"},
+        "state": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "existingClaim": {"type": "string"},
+            "size": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi)$"},
+            "storageClassName": {"type": "string"}
+          }
+        },
+        "policyDirClaimName": {"type": "string"},
+        "agentStateHostPath": {"$ref": "#/definitions/absolutePath"},
+        "pollInterval": {"$ref": "#/definitions/duration"},
+        "metricsPort": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "resources": {"type": "object"}
+      }
+    },
+    "webhook": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "failurePolicy": {"enum": ["Ignore", "Fail"]},
+        "existingSecret": {"type": "string"},
+        "caBundle": {"type": "string"},
+        "certManager": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "issuerRef": {"type": "object"}
+          }
+        }
+      }
+    },
     "updateStrategy": {"type": "object", "properties": {
       "type": {"enum": ["RollingUpdate", "OnDelete"]},
       "maxUnavailable": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "string", "pattern": "^([1-9]|[1-9][0-9]|100)%$"}]}
