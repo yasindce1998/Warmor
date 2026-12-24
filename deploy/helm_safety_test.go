@@ -347,7 +347,7 @@ func TestHelmAdmissionWebhook(t *testing.T) {
 			if object(doc, "metadata")["name"] != "safety-warmor-controller" {
 				break
 			}
-			for _, item := range contractValue[[]interface{}](t, "ingress rules", doc["spec"].(map[string]interface{})["ingress"]) {
+			for _, item := range contractValue[[]interface{}](t, "ingress rules", object(doc, "spec")["ingress"]) {
 				rule := contractValue[map[string]interface{}](t, "ingress rule", item)
 				for _, portItem := range contractValue[[]interface{}](t, "ingress ports", rule["ports"]) {
 					port := contractValue[map[string]interface{}](t, "ingress port", portItem)

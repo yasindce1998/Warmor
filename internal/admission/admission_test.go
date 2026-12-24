@@ -140,7 +140,7 @@ func TestInvalidPolicyDeniedWithoutOperandEcho(t *testing.T) {
 
 func TestSelectorAcceptedWithWarning(t *testing.T) {
 	policy := validPolicy()
-	policy["spec"].(map[string]any)["selector"] = map[string]any{"matchLabels": map[string]any{"app": "payments"}}
+	specOf(policy)["selector"] = map[string]any{"matchLabels": map[string]any{"app": "payments"}}
 	_, out := post(t, reviewBody(t, "CREATE", "warmor", "block-miners", policy))
 	if !out.Response.Allowed {
 		t.Fatalf("selector policy should be admitted with warning, got %+v", out.Response)
