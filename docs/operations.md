@@ -183,11 +183,12 @@ Caveats on `main`:
 - Most hosted clusters and kind nodes lack `CONFIG_BPF_LSM`, so in-cluster
   the daemon runs tracepoint-only observe mode. Kernel enforcement needs
   `daemon.lsmEnforce: true` **and** nodes with BPF-LSM enabled.
-- The `ValidatingWebhookConfiguration` has no handler. Leave
-  `webhook.enabled` off.
+- `spec.selector` is not executed yet: selector-bearing `WarmorPolicy`
+  resources remain `Pending` (see [CRD usage](crd-usage.md)).
 - `deploy/kubernetes/warmor-daemonset.yaml` (the static manifests) targets
   server-managed agents and expects mTLS secrets and a reachable
-  `warmor-server`; prefer the chart.
+  `warmor-server`; the chart can now deploy a single-writer
+  `warmor-server` itself (below).
 
 ### Manage policies as Kubernetes objects
 
@@ -202,3 +203,66 @@ helm upgrade warmor oci://ghcr.io/yasindce1998/warmor/charts/warmor \
 kubectl apply -f my-policy.yaml   # kind: WarmorPolicy
 kubectl get wp                    # watch for Published (the default mode)
 ```
+
+### Admission webhook for WarmorPolicy
+
+The chart can run an optional validating admission webhook in the controller
+pod for `WarmorPolicy` CREATE/UPDATE. It follows the Cilium/KubeArmor pattern of
+validating Kubernetes policy CRs at admission while node application stays
+asynchronous and reported through status. It uses the same validation as the
+controller and daemon, rejects invalid policies at apply time with HTTP 422,
+and warns (but admits) resources carrying `spec.selector` because those still
+stay `Pending`. It is not a Pod admission controller.
+
+```bash
+helm upgrade warmor oci://ghcr.io/yasindce1998/warmor/charts/warmor \
+  --set controller.enabled=true \
+  --set webhook.enabled=true \
+  --set webhook.existingSecret=warmor-webhook-tls \
+  --set-string webhook.caBundle="$(base64 -w0 ca.crt)"
+```
+
+The Secret must hold `tls.crt`/`tls.key` valid for
+`<release>-webhook.<namespace>.svc`; `webhook.caBundle` is the base64 PEM CA.
+Alternatively set `webhook.certManager.enabled=true` and
+`webhook.certManager.issuerRef.name=<issuer>` to have cert-manager issue and
+inject the certificate (mutually exclusive with `webhook.existingSecret`).
+`webhook.failurePolicy` defaults to `Ignore` so API writes still succeed if
+the webhook is unavailable (invalid CRs then land and report `phase=Error`);
+use `Fail` if writes must be blocked whenever validation is down. NetworkPolicy
+ingress to the controller pod is opened on `webhook.port` (default 9443); that
+port cannot be 9091 (probes/metrics) or collide with the node receipts listener.
+
+### Policy server Deployment mode
+
+`server.enabled=true` deploys the policy server (`warmor-server`) and points
+the daemon at it instead of a local ConfigMap policy. It is mutually exclusive
+with `controller.enabled` and `policy.existingConfigMap` because the daemon has
+one policy source. Provision the referenced Secrets first:
+
+- `server.tlsSecretName`: server `tls.crt`/`tls.key` and the `ca.crt` that
+  signed agent certificates
+- `server.jwtSecretName`: key `jwt-secret` for admin/agent JWTs (mounted as
+  `WARMOR_JWT_SECRET`)
+- `server.agentTLSSecretName`: `ca.crt`, `agent.crt`, `agent.key` for the
+  DaemonSet
+
+```bash
+helm upgrade warmor oci://ghcr.io/yasindce1998/warmor/charts/warmor \
+  --set server.enabled=true \
+  --set server.tlsSecretName=warmor-server-tls \
+  --set server.jwtSecretName=warmor-server-jwt \
+  --set server.agentTLSSecretName=warmor-server-agent-tls
+```
+
+The server Deployment is a single replica with `Recreate` strategy and a
+ReadWriteOnce state volume (`server.state.size` or `server.state.existingClaim`);
+it is a local single-writer snapshot store, not HA or replicated. Daemons use
+their node name as `--agent-id`, persist downloaded policies under
+`server.agentStateHostPath`, and seed from the baked policy through
+`--policy-fallback`. The health listener serves plain HTTP `/health` and
+`/ready` on port 9090; readiness is local process readiness, not fleet health
+or proof that a policy is applied. Optional Prometheus metrics (`warmor_drift_*`)
+use `server.metricsPort` (default 9091; `0` disables the port, arg, scrape
+annotations and NetworkPolicy ingress). The server NetworkPolicy allows DNS
+egress only and ingress on health/metrics plus TLS 8443 from daemons.

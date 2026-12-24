@@ -148,6 +148,260 @@ func TestHelmNoUnusedAgentRBACAndDigestValidator(t *testing.T) {
 		}
 	}
 }
+func TestHelmServerDeployment(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("c", 64)
+	sets := []string{
+		"server.enabled=true", "server.tlsSecretName=server-tls", "server.jwtSecretName=server-jwt",
+		"server.agentTLSSecretName=agent-tls", "server.image.digest=" + digest,
+	}
+	var foundDeployment, foundService, foundPVC, foundServerPolicy bool
+	for _, doc := range renderChart(t, sets...) {
+		switch doc["kind"] {
+		case "Deployment":
+			if object(doc, "metadata")["name"] != "safety-warmor-server" {
+				t.Fatal(doc["metadata"])
+			}
+			foundDeployment = true
+			if object(doc, "spec", "strategy")["type"] != "Recreate" || object(doc, "spec")["replicas"] != 1 {
+				t.Fatal("server must be a single writer with Recreate strategy")
+			}
+			pod := object(doc, "spec", "template", "spec")
+			if pod["automountServiceAccountToken"] != false {
+				t.Fatal("server gets an API token")
+			}
+			containers := contractValue[[]interface{}](t, "containers", pod["containers"])
+			c := contractValue[map[string]interface{}](t, "container", containers[0])
+			if c["image"] != "ghcr.io/yasindce1998/warmor-server@"+digest {
+				t.Fatalf("server image not pinned: %v", c["image"])
+			}
+			args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"]))
+			for _, want := range []string{"-tls-cert", "-tls-key", "-ca-cert", "-state-file /var/lib/warmor-server/state.json", "-health-address :9090", "-metrics-port 9091"} {
+				if !strings.Contains(args, want) {
+					t.Fatalf("server args missing %q: %s", want, args)
+				}
+			}
+			if strings.Contains(args, "-insecure") {
+				t.Fatalf("server rendered insecure mode: %s", args)
+			}
+		case "Service":
+			if object(doc, "metadata")["name"] == "safety-warmor-server" {
+				foundService = true
+				if object(doc, "spec", "selector")["component"] != "server" {
+					t.Fatal("server Service selects the wrong pods")
+				}
+			}
+		case "PersistentVolumeClaim":
+			foundPVC = true
+		case "NetworkPolicy":
+			if object(doc, "metadata")["name"] == "safety-warmor-server" {
+				foundServerPolicy = true
+			}
+		case "DaemonSet":
+			pod := object(doc, "spec", "template", "spec")
+			containers := contractValue[[]interface{}](t, "containers", pod["containers"])
+			c := contractValue[map[string]interface{}](t, "container", containers[0])
+			args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"]))
+			for _, want := range []string{
+				"-server https://safety-warmor-server.default.svc:8443", "-tls-ca /etc/warmor-server-tls/ca.crt",
+				"-agent-id $(NODE_NAME)", "-policy /var/lib/warmor/policy.wasm", "-policy-fallback /etc/warmor/policy.wasm",
+			} {
+				if !strings.Contains(args, want) {
+					t.Fatalf("daemon server args missing %q: %s", want, args)
+				}
+			}
+		}
+	}
+	if !foundDeployment || !foundService || !foundPVC || !foundServerPolicy {
+		t.Fatalf("server resources missing: deployment=%v service=%v pvc=%v networkpolicy=%v",
+			foundDeployment, foundService, foundPVC, foundServerPolicy)
+	}
+
+	// Existing claim mode must not create a chart-owned PVC.
+	for _, doc := range renderChart(t, append(sets, "server.state.existingClaim=preprovisioned")...) {
+		if doc["kind"] == "PersistentVolumeClaim" {
+			t.Fatal("chart created a PVC despite server.state.existingClaim")
+		}
+	}
+
+	// Disabling metrics removes the server scrape annotation, arg and port.
+	for _, doc := range renderChart(t, append(sets, "server.metricsPort=0")...) {
+		if doc["kind"] != "Deployment" {
+			continue
+		}
+		tmpl := object(doc, "spec", "template")
+		meta := object(tmpl, "metadata")
+		if ann, present := meta["annotations"]; present {
+			t.Fatalf("metrics annotations present with metricsPort=0: %v", ann)
+		}
+		containers := contractValue[[]interface{}](t, "containers", object(tmpl, "spec")["containers"])
+		c := contractValue[map[string]interface{}](t, "container", containers[0])
+		if args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"])); strings.Contains(args, "-metrics-port") {
+			t.Fatalf("metrics arg rendered with metricsPort=0: %s", args)
+		}
+	}
+
+	// Pull secrets configured at the chart level apply to the server pod too.
+	for _, doc := range renderChart(t, append(sets, "imagePullSecrets[0].name=regcred")...) {
+		if doc["kind"] != "Deployment" {
+			continue
+		}
+		pod := object(doc, "spec", "template", "spec")
+		secrets := contractValue[[]interface{}](t, "imagePullSecrets", pod["imagePullSecrets"])
+		if len(secrets) != 1 || contractValue[map[string]interface{}](t, "pull secret", secrets[0])["name"] != "regcred" {
+			t.Fatalf("server imagePullSecrets not rendered: %v", pod["imagePullSecrets"])
+		}
+	}
+}
+
+func TestHelmLongNamesStayWithinDNSLabelLimit(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm unavailable")
+	}
+	longName := strings.Repeat("a", 63)
+	controllerSets := []string{
+		"fullnameOverride=" + longName,
+		"controller.enabled=true",
+		"controller.nodeReceipts.enabled=true",
+		"controller.nodeReceipts.audience=fixture.test",
+		"controller.nodeReceipts.tlsSecretName=receipt-tls",
+		"controller.nodeReceipts.caConfigMapName=receipt-ca",
+		"controller.nodeReceipts.requiredNodes={node-a}",
+		"webhook.enabled=true",
+		"webhook.port=9444",
+		"webhook.existingSecret=webhook-tls",
+		"webhook.caBundle=dGVzdC1jYQ==",
+	}
+	var receiptService, webhookService, daemonArgs string
+	for _, doc := range renderChart(t, controllerSets...) {
+		kind, _ := doc["kind"].(string)
+		name := fmt.Sprint(object(doc, "metadata")["name"])
+		if len(name) > 63 {
+			t.Fatalf("%s name %q is %d chars, want <= 63", kind, name, len(name))
+		}
+		if kind == "Service" {
+			switch {
+			case strings.HasSuffix(name, "-controller-receipts"):
+				receiptService = name
+			case strings.HasSuffix(name, "-webhook"):
+				webhookService = name
+			}
+		}
+		if kind == "DaemonSet" {
+			containers := contractValue[[]interface{}](t, "containers", object(doc, "spec", "template", "spec")["containers"])
+			daemonArgs = fmtArgs(t, contractValue[[]interface{}](t, "args", contractValue[map[string]interface{}](t, "container", containers[0])["args"]))
+		}
+	}
+	if receiptService == "" || webhookService == "" {
+		t.Fatalf("suffixed Services missing: receipt=%q webhook=%q", receiptService, webhookService)
+	}
+	if !strings.Contains(daemonArgs, "--receipt-controller=https://"+receiptService+".default.svc:9443") {
+		t.Fatalf("daemon receipt endpoint does not match rendered Service %q: %s", receiptService, daemonArgs)
+	}
+
+	serverSets := []string{
+		"fullnameOverride=" + longName,
+		"server.enabled=true",
+		"server.tlsSecretName=server-tls",
+		"server.jwtSecretName=server-jwt",
+		"server.agentTLSSecretName=agent-tls",
+	}
+	var serverService, serverDaemonArgs string
+	for _, doc := range renderChart(t, serverSets...) {
+		kind, _ := doc["kind"].(string)
+		name := fmt.Sprint(object(doc, "metadata")["name"])
+		if len(name) > 63 {
+			t.Fatalf("%s name %q is %d chars, want <= 63", kind, name, len(name))
+		}
+		if kind == "Service" && strings.HasSuffix(name, "-server") {
+			serverService = name
+		}
+		if kind == "DaemonSet" {
+			containers := contractValue[[]interface{}](t, "containers", object(doc, "spec", "template", "spec")["containers"])
+			serverDaemonArgs = fmtArgs(t, contractValue[[]interface{}](t, "args", contractValue[map[string]interface{}](t, "container", containers[0])["args"]))
+		}
+	}
+	if serverService == "" {
+		t.Fatal("server Service missing")
+	}
+	if !strings.Contains(serverDaemonArgs, "-server https://"+serverService+".default.svc:8443") {
+		t.Fatalf("daemon server endpoint does not match rendered Service %q: %s", serverService, serverDaemonArgs)
+	}
+}
+
+func TestHelmAdmissionWebhook(t *testing.T) {
+	base := []string{
+		"controller.enabled=true", "webhook.enabled=true",
+		"webhook.existingSecret=webhook-tls", "webhook.caBundle=dGVzdC1jYQ==",
+	}
+	var foundService, foundConfig, foundWebhookIngress bool
+	for _, doc := range renderChart(t, base...) {
+		switch doc["kind"] {
+		case "Service":
+			if object(doc, "metadata")["name"] == "safety-warmor-webhook" {
+				foundService = true
+				if object(doc, "spec", "selector")["component"] != "controller" {
+					t.Fatal("webhook Service selects the wrong pods")
+				}
+			}
+		case "NetworkPolicy":
+			if object(doc, "metadata")["name"] != "safety-warmor-controller" {
+				break
+			}
+			for _, item := range contractValue[[]interface{}](t, "ingress rules", object(doc, "spec")["ingress"]) {
+				rule := contractValue[map[string]interface{}](t, "ingress rule", item)
+				for _, portItem := range contractValue[[]interface{}](t, "ingress ports", rule["ports"]) {
+					port := contractValue[map[string]interface{}](t, "ingress port", portItem)
+					if fmt.Sprint(port["port"]) == "9443" {
+						foundWebhookIngress = true
+					}
+				}
+			}
+		case "ValidatingWebhookConfiguration":
+			foundConfig = true
+			hooks := contractValue[[]interface{}](t, "webhooks", doc["webhooks"])
+			hook := contractValue[map[string]interface{}](t, "webhook", hooks[0])
+			if hook["failurePolicy"] != "Ignore" || hook["sideEffects"] != "None" {
+				t.Fatalf("unexpected webhook defaults: %v", hook)
+			}
+			cc := object(hook, "clientConfig")
+			if fmt.Sprint(object(cc, "service")["path"]) != "/validate-warmor-io-v1alpha1-warmorpolicies" {
+				t.Fatalf("unexpected webhook path: %v", cc)
+			}
+			if cc["caBundle"] != "dGVzdC1jYQ==" {
+				t.Fatalf("caBundle not rendered: %v", cc["caBundle"])
+			}
+		case "Deployment":
+			pod := object(doc, "spec", "template", "spec")
+			containers := contractValue[[]interface{}](t, "containers", pod["containers"])
+			c := contractValue[map[string]interface{}](t, "container", containers[0])
+			args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"]))
+			if !strings.Contains(args, "--webhook") || !strings.Contains(args, "--webhook-tls-cert=/etc/warmor-webhook/tls.crt") {
+				t.Fatalf("controller missing webhook args: %s", args)
+			}
+		}
+	}
+	if !foundService || !foundConfig || !foundWebhookIngress {
+		t.Fatalf("webhook resources missing: service=%v config=%v networkPolicyIngress=%v", foundService, foundConfig, foundWebhookIngress)
+	}
+
+	var foundCertificate, foundAnnotation bool
+	for _, doc := range renderChart(t, "controller.enabled=true", "webhook.enabled=true",
+		"webhook.certManager.enabled=true", "webhook.certManager.issuerRef.name=internal-ca") {
+		switch doc["kind"] {
+		case "Certificate":
+			foundCertificate = true
+		case "ValidatingWebhookConfiguration":
+			if fmt.Sprint(object(doc, "metadata", "annotations")["cert-manager.io/inject-ca-from"]) != "default/safety-warmor-webhook" {
+				t.Fatalf("missing inject-ca-from annotation: %v", doc["metadata"])
+			}
+			foundAnnotation = true
+		}
+	}
+	if !foundCertificate || !foundAnnotation {
+		t.Fatalf("cert-manager webhook rendering incomplete: certificate=%v annotation=%v", foundCertificate, foundAnnotation)
+	}
+}
+
 func TestHelmRejectsUnsafeAndInvalidValues(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm unavailable")
@@ -159,6 +413,16 @@ func TestHelmRejectsUnsafeAndInvalidValues(t *testing.T) {
 		"daemon.cgroupFilter=autoo", "daemon.unusedOption=true", "policy.yaml=ignored",
 		"controller.enabled=true,policy.existingConfigMap=external", "controller.watchAllNamespaces=true",
 		"nodeSelector.kubernetes\\.io/os=windows", "nodeSelector.kubernetes\\.io/arch=arm64", "hostPaths.cgroupMount=relative",
+		"server.enabled=true",
+		"server.enabled=true,server.tlsSecretName=tls,server.jwtSecretName=jwt,server.agentTLSSecretName=agent,controller.enabled=true",
+		"server.enabled=true,server.tlsSecretName=tls,server.jwtSecretName=jwt,server.agentTLSSecretName=agent,policy.existingConfigMap=external",
+		"server.enabled=true,server.tlsSecretName=tls,server.jwtSecretName=jwt,server.agentTLSSecretName=agent,server.metricsPort=9090",
+		"controller.enabled=true,webhook.enabled=true",
+		"controller.enabled=true,webhook.enabled=true,webhook.existingSecret=tls",
+		"controller.enabled=true,webhook.enabled=true,webhook.certManager.enabled=true",
+		"controller.enabled=true,webhook.enabled=true,webhook.certManager.enabled=true,webhook.certManager.issuerRef.name=internal-ca,webhook.existingSecret=tls",
+		"controller.enabled=true,webhook.enabled=true,webhook.existingSecret=tls,webhook.caBundle=dGVzdC1jYQ==,webhook.port=9091",
+		"controller.enabled=true,webhook.enabled=true,webhook.existingSecret=tls,webhook.caBundle=dGVzdC1jYQ==,controller.nodeReceipts.enabled=true,controller.nodeReceipts.audience=fixture.test,controller.nodeReceipts.tlsSecretName=receipt-tls,controller.nodeReceipts.caConfigMapName=receipt-ca,controller.nodeReceipts.requiredNodes={node-a}",
 	} {
 		t.Run(set, func(t *testing.T) {
 			out, err := exec.Command("helm", "template", "invalid", "helm/warmor", "--set", set).CombinedOutput()

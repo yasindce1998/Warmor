@@ -628,7 +628,7 @@ class ChartTests(unittest.TestCase):
                 values = stream.extractfile("warmor/values.yaml").read().decode()
             self.assertRegex(chart, rf"(?m)^version: {re.escape(version)}$")
             self.assertIn(f"appVersion: {version}", chart)
-            self.assertEqual(values.count(f'tag: "{version}"'), 2)
+            self.assertEqual(values.count(f'tag: "{version}"'), 3)
             self.assertNotIn('tag: "latest"', values)
             self.assertEqual(source, snapshot())
 

@@ -163,6 +163,45 @@ func TestConcurrentPublishAndRead(t *testing.T) {
 	}
 }
 
+func TestSubscribeSSEDeliversEventOnce(t *testing.T) {
+	for i := 0; i < 500; i++ {
+		h := New(10)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			h.Publish(Event{PID: 7, Action: "DENY"})
+		}()
+		close(start)
+		ch, history := h.subscribeSSE()
+		wg.Wait()
+
+		inHistory, inLive := 0, 0
+		for _, e := range history {
+			if e.PID == 7 {
+				inHistory++
+			}
+		}
+		for {
+			select {
+			case e := <-ch:
+				if e.PID == 7 {
+					inLive++
+				}
+			default:
+				goto drained
+			}
+		}
+	drained:
+		h.unsubscribeSSE(ch)
+		if inHistory+inLive != 1 || inHistory > 1 || inLive > 1 {
+			t.Fatalf("iteration %d: event delivered history=%d live=%d, want exactly once", i, inHistory, inLive)
+		}
+	}
+}
+
 func TestNewClient_GetsHistory(t *testing.T) {
 	h := New(100)
 

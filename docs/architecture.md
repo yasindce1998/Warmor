@@ -594,14 +594,14 @@ for current `main`) are in [PERFORMANCE.md](PERFORMANCE.md) and the
 **Use Case:** Cluster-wide enforcement with centralized observability
 
 **Helm chart includes:**
-- DaemonSet with privileged eBPF access, host PID/network namespace
-- RBAC (ServiceAccount, ClusterRole, ClusterRoleBinding)
-- Service for metrics scraping
-- ServiceMonitor for Prometheus Operator
-- Grafana dashboard ConfigMap for sidecar auto-provisioning
-- Policy ConfigMap with default YAML policy
+- DaemonSet with privileged eBPF access, host PID/network namespace, read-only root filesystem and NetworkPolicies
+- Metrics Service, ServiceMonitor, Prometheus alert rules and Grafana dashboard ConfigMap
+- Optional `WarmorPolicy` controller (`controller.enabled`) with RBAC, probes/metrics on 9091 and a node-wide effective-policy ConfigMap
+- Optional validating admission webhook for `WarmorPolicy` CREATE/UPDATE (`webhook.enabled`), served by the controller pod with provisioned TLS or cert-manager
+- Optional single-writer `warmor-server` Deployment mode (`server.enabled`) with mTLS/JWT Secrets, ReadWriteOnce state, health listener on 9090 and optional metrics on 9091
+- Baked-in compiled default policy (or `policy.existingConfigMap` in standalone mode)
 
-**Install:** working on `main` (kind e2e-tested); the chart ships a policy compiled into the image. The webhook has no handler, and in-cluster kernel enforcement needs BPF-LSM nodes. See [Feature Status](STATUS.md#5-container-runtime-and-kubernetes).
+**Install:** working on `main` (kind e2e-tested for the standalone audit path; controller/webhook/server modes are render-tested). In-cluster kernel enforcement needs BPF-LSM nodes, and Pod selectors stay `Pending`. See [Feature Status](STATUS.md#5-container-runtime-and-kubernetes).
 
 ### Distributed Mode with mTLS
 
@@ -624,7 +624,7 @@ for current `main`) are in [PERFORMANCE.md](PERFORMANCE.md) and the
 └─────────────────┘ └──────────────┘ └──────────────────────┘
 ```
 
-**Use Case:** Fleet management and centralized policy distribution. Per-container policy, containerd integration and consuming the OCI hook's bindings are **not implemented** on `main`. Downloaded policies are signature-verified by the daemon when `--verify-key` is set.
+**Use Case:** Fleet management and centralized policy distribution. The Helm chart can deploy this single-writer server as `server.enabled=true` (with ReadWriteOnce state, mTLS/JWT and daemon server mode), while the static manifests remain a manual alternative. Per-container policy, containerd integration and consuming the OCI hook's bindings are **not implemented** on `main`. Downloaded policies are signature-verified by the daemon when `--verify-key` is set.
 
 ### Monitoring Stack
 

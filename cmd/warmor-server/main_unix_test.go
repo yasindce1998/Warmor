@@ -332,6 +332,81 @@ func TestServer_TLSWithoutClientAuth(t *testing.T) {
 	assertContains(t, "logs", logs, "TLS enabled", "(TLS)")
 }
 
+// SIGTERM must wait for an in-flight request to finish draining before main
+// returns and the caller closes the store.
+func TestServer_ShutdownWaitsForInflightRequest(t *testing.T) {
+	addr := freeAddr(t)
+	logs := &syncBuffer{}
+	oldArgs := os.Args
+	os.Args = append([]string{"warmor-server", "-addr", addr}, "-insecure")
+	resetFlags()
+	log.SetOutput(logs)
+	defer func() {
+		os.Args = oldArgs
+		log.SetOutput(os.Stderr)
+		resetFlags()
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		main()
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "policy server listening on "+addr) {
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start; logs:\n%s", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		conn.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	}()
+	body := `{"id":"inflight"}` + strings.Repeat(" ", 100-len(`{"id":"inflight"}`))
+	req := "POST /api/v1/register HTTP/1.1\r\nHost: " + addr +
+		"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n" + body[:5]
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatal(err)
+	}
+	// Let the server accept the connection and enter the handler, which is
+	// now waiting for the rest of the request body.
+	time.Sleep(100 * time.Millisecond)
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitForLog := time.Now().Add(2 * time.Second)
+	for !strings.Contains(logs.String(), "shutting down policy server...") {
+		if time.Now().After(waitForLog) {
+			t.Fatalf("shutdown did not start; logs:\n%s", logs.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-done:
+		t.Fatalf("main exited before in-flight request drained; logs:\n%s", logs.String())
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if _, err := conn.Write([]byte(body[5:])); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("main did not drain and exit; logs:\n%s", logs.String())
+	}
+}
+
 func TestServer_Failures(t *testing.T) {
 	p := writePKI(t)
 	missing := filepath.Join(t.TempDir(), "missing.pem")

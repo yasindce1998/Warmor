@@ -56,7 +56,27 @@ API RBAC or service account token. Controller RBAC remains separate. Metrics
 Service selects only `component: daemon`. `daemon.metricsBindAddress` optionally
 restricts bind IP; loopback prevents ordinary kubelet HTTP probes from succeeding.
 hostNetwork NetworkPolicy enforcement is **CNI-dependent**, not proven by a
-rendered policy. Unsupported admission webhook enablement is rejected.
+rendered policy.
+
+`webhook.enabled` adds a WarmorPolicy admission webhook inside the controller
+pod. It validates CREATE/UPDATE with the controller/daemon parser, rejects
+invalid specs with HTTP 422, and admits selector-bearing policies with a warning
+because they remain `Pending`; it is not a Pod admission controller and does not
+execute selectors. It requires either `webhook.existingSecret` plus
+`webhook.caBundle` or `webhook.certManager`, and its port must not collide with
+controller probes/metrics (9091) or enabled node receipts (9443). The default
+`failurePolicy: Ignore` keeps API writes available during webhook outages, so
+invalid resources can still land and report `phase=Error`.
+
+`server.enabled` deploys one `warmor-server` replica with a ReadWriteOnce state
+volume and `Recreate` strategy (local single writer, not HA), plus a daemon
+server-client mode. Operator-provisioned TLS/JWT/agent Secrets are required; the
+chart rejects conflicting policy sources (`controller.enabled` or
+`policy.existingConfigMap`). Server `/health` and `/ready` on port 9090 are
+local process probes, not fleet health or applied-policy proof. Optional server
+metrics use `server.metricsPort` (default 9091; `0` removes the arg, port,
+annotations and NetworkPolicy ingress). The server NetworkPolicy allows DNS
+egress only and 8443 ingress only from daemon pods.
 
 For signed controller installations, keep signing enabled during rollback.
 An earlier Helm revision can remove signing settings from the controller and
@@ -74,10 +94,10 @@ fail startup. Contradictory audit/blocking settings are rejected. Clearing
 `daemon.cgroupFilter` opts into host-wide events: do not validate this on a shared
 host. Scope confirmation does not make a policy safe for Warmor/system workloads.
 
-Current chart images are restricted to Linux amd64. Use `image.digest` and
-`controller.image.digest` (`sha256:<64 lowercase hex>`) to override mutable tags;
-the daemon's policy validator shares its pinned image. Controller writable cache
-and temporary storage are bounded. The controller serves real process liveness,
+Current chart images are restricted to Linux amd64. Use `image.digest`,
+`controller.image.digest` and `server.image.digest` (`sha256:<64 lowercase hex>`)
+to override mutable tags; the daemon's policy validator shares its pinned image.
+Controller writable cache and temporary storage are bounded. The controller serves real process liveness,
 recent-local-reconciliation readiness and metrics on port 9091 (separate pod
 scrape annotations; the daemon Service does not select it). Reconcile failure or
 staleness withdraws controller readiness; retaining a valid last-good publication

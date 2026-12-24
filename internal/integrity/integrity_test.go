@@ -528,6 +528,45 @@ func TestScanRootFSAll(t *testing.T) {
 	}
 }
 
+func TestScanRootFSSymlinkedDirectoryAliasesAndCycles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	root := t.TempDir()
+	usrBin := filepath.Join(root, "usr", "bin")
+	mkdirAll(t, usrBin)
+	writeFile(t, filepath.Join(usrBin, "tool"), []byte("TOOL"), 0755)
+	want, err := HashFile(filepath.Join(usrBin, "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Merged-/usr aliases, including an absolute target (re-anchored in root)
+	// and in-root directory symlink cycles.
+	symlinkOrSkip(t, "/usr/bin", filepath.Join(root, "bin"))
+	symlinkOrSkip(t, "/usr/bin", filepath.Join(root, "sbin"))
+	symlinkOrSkip(t, "/usr/bin", filepath.Join(usrBin, "self"))
+	symlinkOrSkip(t, "/", filepath.Join(usrBin, "rootlink"))
+
+	for _, scan := range []struct {
+		name string
+		fn   func(string) (*Database, error)
+	}{
+		{"standard", ScanRootFS},
+		{"all", ScanRootFSAll},
+	} {
+		db, err := scan.fn(root)
+		if err != nil {
+			t.Fatalf("%s: %v", scan.name, err)
+		}
+		for _, key := range []string{"/usr/bin/tool", "/bin/tool", "/sbin/tool"} {
+			got := db.Binaries[key]
+			if got == nil || got.SHA256 != want.SHA256 || got.Path != key {
+				t.Errorf("%s: %s = %+v, want hash of tool", scan.name, key, got)
+			}
+		}
+	}
+}
+
 func keys(m map[string]*BinaryHash) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

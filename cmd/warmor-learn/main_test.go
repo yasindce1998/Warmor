@@ -1,8 +1,10 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +113,90 @@ func TestLearn_Follow(t *testing.T) {
 	assertContains(t, "stdout", stdout, "/usr/sbin/nginx", "/etc/nginx/nginx.conf")
 }
 
+// TestLearn_FollowRotation checks that --follow reopens the configured path
+// after the daemon rotates it by renaming the active file and creating a new
+// one, rather than staying attached to the archived descriptor.
+func TestFollowFileReaderDrainsRotatedFileBeforeReopen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows cannot rename a file while another handle has it open")
+	}
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "events.ndjson"), "old\n")
+	rotated := path + ".1"
+	r, err := newFollowFileReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	buf := make([]byte, 64)
+	read := func() string {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			n, err := r.Read(buf)
+			if n > 0 {
+				return string(buf[:n])
+			}
+			if err != nil && err != io.EOF {
+				t.Fatalf("read: %v", err)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("timed out waiting for data")
+		return ""
+	}
+	if got := read(); got != "old\n" {
+		t.Fatalf("initial read = %q", got)
+	}
+	if err := os.Rename(path, rotated); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(rotated, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("tail\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := os.WriteFile(path, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != "tail\n" {
+		t.Fatalf("read after rotation = %q, want drained tail from old file", got)
+	}
+	if got := read(); got != "new\n" {
+		t.Fatalf("read after drain = %q, want reopened path data", got)
+	}
+}
+
+func TestLearn_FollowRotation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows cannot rename a file while another handle has it open")
+	}
+	old := followPollInterval
+	followPollInterval = 5 * time.Millisecond
+	t.Cleanup(func() { followPollInterval = old })
+
+	dir := t.TempDir()
+	events := writeFile(t, filepath.Join(dir, "events.ndjson"), evExec123+"\n")
+	rotated := events + ".1"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(100 * time.Millisecond)
+		if err := os.Rename(events, rotated); err != nil {
+			return
+		}
+		_ = os.WriteFile(events, []byte(evFile456+"\n"), 0o600)
+	}()
+
+	stdout, stderr := runMain(t, "", "-events", events, "-follow", "-duration", "3s")
+	<-done
+	assertContains(t, "stderr", stderr, "learned 2 containers")
+	assertContains(t, "stdout", stdout, "/usr/sbin/nginx", "/etc/nginx/nginx.conf")
+}
+
 // --duration accepts a day suffix like warmor-simulate --since.
 func TestLearn_DurationDays(t *testing.T) {
 	events := writeFile(t, filepath.Join(t.TempDir(), "events.ndjson"), evExec123+"\n")
@@ -134,6 +220,7 @@ func TestLearn_Errors(t *testing.T) {
 		{"no events source", nil, "--events is required"},
 		{"bad cgroup", []string{"-events", events, "-cgroup", "12,abc"}, `invalid cgroup ID "abc"`},
 		{"negative cgroup", []string{"-events", events, "-cgroup", "-5"}, `invalid cgroup ID "-5"`},
+		{"empty cgroup list", []string{"-events", events, "-cgroup", " , ,"}, "--cgroup was supplied but contains no cgroup IDs"},
 		{"missing events file", []string{"-events", filepath.Join(dir, "nope")}, "open events"},
 		{"empty store dir", []string{"-events", emptyDir}, "no events-*.ndjson files"},
 		{"follow stdin", []string{"-events", "-", "-follow"}, "--follow requires an event log file"},

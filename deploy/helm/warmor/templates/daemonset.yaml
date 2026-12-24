@@ -82,9 +82,29 @@ spec:
             # read-only, so point it at the writable /tmp emptyDir.
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
+            {{- if .Values.server.enabled }}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            {{- end }}
           args:
+            {{- if .Values.server.enabled }}
+            - "-server"
+            - {{ printf "https://%s.%s.svc:8443" (include "warmor.serverName" .) .Release.Namespace | quote }}
+            - "-tls-ca"
+            - "/etc/warmor-server-tls/ca.crt"
+            - "-tls-cert"
+            - "/etc/warmor-server-tls/agent.crt"
+            - "-tls-key"
+            - "/etc/warmor-server-tls/agent.key"
+            - "-agent-id"
+            - "$(NODE_NAME)"
+            - "-poll-interval"
+            - {{ .Values.server.pollInterval | quote }}
+            {{- end }}
             {{- if .Values.controller.nodeReceipts.enabled }}
-            - {{ printf "--receipt-controller=https://%s-controller-receipts.%s.svc:9443" (include "warmor.fullname" .) .Release.Namespace | quote }}
+            - {{ printf "--receipt-controller=https://%s.%s.svc:9443" (include "warmor.receiptsServiceName" .) .Release.Namespace | quote }}
             - "--receipt-token-file=/var/run/warmor-receipts/token"
             - "--receipt-ca=/etc/warmor-receipt-ca/ca.crt"
             {{- if not $signed.enabled }}
@@ -108,9 +128,17 @@ spec:
             # publishes. The mount is optional so agents can start before
             # the first sync; they crash-loop briefly until it lands.
             - "/etc/warmor/policy.d/policy.wasm"
+            {{- else if .Values.server.enabled }}
+            # Server mode: downloaded policies replace this host-local path;
+            # a fresh node seeds it from the baked fallback below.
+            - "/var/lib/warmor/policy.wasm"
             {{- else }}
             - "/etc/warmor/policy.wasm"
             {{- end }}
+            {{- end }}
+            {{- if and .Values.server.enabled (not $signed.enabled) }}
+            - "-policy-fallback"
+            - "/etc/warmor/policy.wasm"
             {{- end }}
             - "-metrics-port"
             - {{ .Values.daemon.metricsPort | quote }}
@@ -182,6 +210,13 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.server.enabled }}
+            - name: server-agent-tls
+              mountPath: /etc/warmor-server-tls
+              readOnly: true
+            - name: server-policy-state
+              mountPath: /var/lib/warmor
+            {{- end }}
             {{- if $signed.enabled }}
             - name: signed-state
               mountPath: /var/lib/warmor-publication
@@ -214,6 +249,15 @@ spec:
               mountPath: {{ .Values.hostPaths.cgroupMount | quote }}
               readOnly: true
       volumes:
+        {{- if .Values.server.enabled }}
+        - name: server-agent-tls
+          secret:
+            secretName: {{ .Values.server.agentTLSSecretName | quote }}
+        - name: server-policy-state
+          hostPath:
+            path: {{ .Values.server.agentStateHostPath | quote }}
+            type: DirectoryOrCreate
+        {{- end }}
         {{- if $signed.enabled }}
         - name: signed-state
           hostPath:

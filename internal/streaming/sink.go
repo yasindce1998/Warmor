@@ -292,7 +292,7 @@ func NewWebhookSink(cfg WebhookConfig) *WebhookSink {
 	return &WebhookSink{
 		includePolicyInput: cfg.IncludePolicyInput,
 		url:                cfg.URL,
-		client:             &http.Client{Timeout: cfg.Timeout, Transport: transport},
+		client:             &http.Client{Timeout: cfg.Timeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		headers:            maps.Clone(cfg.Headers),
 		batchSize:          cfg.BatchSize,
 		maxPending:         cfg.MaxPending,
@@ -446,7 +446,7 @@ func (s *WebhookSink) post(ctx context.Context, batch []*SecurityEvent) (retry b
 	_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		return retry, fmt.Errorf("webhook returned %d", resp.StatusCode)
 	}

@@ -176,9 +176,9 @@ cd policies/container-escape && cargo build --release --target wasm32-unknown-un
 
 ## Kubernetes
 
-The [Helm chart](deploy/helm/warmor/) defaults to audit and has an installation and reconciliation smoke test in kind. The optional `WarmorPolicy` controller publishes a compiled node-wide policy. Pod selectors stay `Pending`; workload-scoped enforcement has not shipped. See [Feature Status](docs/STATUS.md#5-container-runtime-and-kubernetes).
+The [Helm chart](deploy/helm/warmor/) defaults to audit and has an installation and reconciliation smoke test in kind. Optional modes add a `WarmorPolicy` controller that publishes a compiled node-wide policy, a single-writer `warmor-server` Deployment for fleet-managed agents, and a validating admission webhook for `WarmorPolicy` CREATE/UPDATE. Pod selectors stay `Pending`; workload-scoped enforcement has not shipped. See [Feature Status](docs/STATUS.md#5-container-runtime-and-kubernetes).
 
-The chart (`deploy/helm/warmor`) contains a DaemonSet with BPF capabilities, RBAC, a ServiceMonitor, Grafana dashboards and alert rules.
+The chart (`deploy/helm/warmor`) contains a DaemonSet with BPF capabilities, NetworkPolicies, a ServiceMonitor, Grafana dashboards and alert rules, plus opt-in controller, policy server and webhook resources.
 
 ## Dive deeper
 

@@ -9,10 +9,14 @@ is not proof that a node loaded or enforced it. See
 architecture.
 
 > Without `controller.enabled` the CRD is schema only: resources are
-> stored and never applied. The chart's `ValidatingWebhookConfiguration`
-> still has no handler behind it (it is disabled by default with
-> `failurePolicy: Ignore`) — do not rely on it for validation; the
-> controller validates on reconcile and reports on `status`.
+> stored and never applied. The chart can also enable an admission webhook
+> for `WarmorPolicy` CREATE/UPDATE (`webhook.enabled=true` with controller
+> enabled), which rejects invalid specs at apply time and accepts
+> selector-bearing CRs with a warning. It is disabled by default; the
+> controller always validates on reconcile and reports the outcome on
+> `status`. With `webhook.failurePolicy: Ignore` (the default), invalid CRs
+> can still be stored while the webhook is unavailable and then report
+> `phase=Error`.
 
 ## Prerequisites
 
@@ -63,7 +67,8 @@ kubectl apply -f policy.yaml
 ```
 
 The controller validates the CR with the same parser the daemon uses at
-load time, compiles it, publishes the module in a ConfigMap the DaemonSet
+load time (and the optional admission webhook performs the same validation
+at apply time), compiles it, publishes the module in a ConfigMap the DaemonSet
 mounts, and agents hot-reload it through their policy-file watcher.
 Agents must not run `--verify-key` in this mode: controller-compiled
 policies are unsigned (the same stance as `--policy-fallback`).
@@ -116,8 +121,10 @@ extend it. With no CRs at all, the controller syncs the baked default.
 the daemon enforces node-wide, and applying a pod-scoped policy beyond
 its intended scope would be wrong in both directions. A CR carrying a
 selector is held `Pending` with a `SelectorNotSupported` condition
-instead of being silently mis-applied. Selectors become meaningful when
-per-workload policies land.
+instead of being silently mis-applied. The admission webhook accepts a
+selector-bearing CR with a warning that it will remain `Pending`. Selectors
+become meaningful only after the qualification gates in the
+[selector execution design](design/selector-execution.md) are met.
 
 ## Update a Policy
 

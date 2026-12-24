@@ -207,6 +207,7 @@ func applyIntersection(rules []sourcedRule, opts MergeOptions, dedupCount *int) 
 		rule    RuleYAML
 	}
 	fpMap := make(map[string]*fpSource)
+	var order []string
 
 	for _, sr := range rules {
 		fp := ruleFingerprint(sr.rule)
@@ -226,13 +227,15 @@ func applyIntersection(rules []sourcedRule, opts MergeOptions, dedupCount *int) 
 				sources: []string{sr.source},
 				rule:    sr.rule,
 			}
+			order = append(order, fp)
 		}
 	}
 
 	var result []RuleYAML
 	totalSkipped := 0
 
-	for _, entry := range fpMap {
+	for _, fp := range order {
+		entry := fpMap[fp]
 		if len(entry.sources) < 2 {
 			totalSkipped++
 			continue
@@ -251,12 +254,17 @@ func applyIntersection(rules []sourcedRule, opts MergeOptions, dedupCount *int) 
 }
 
 func applyDenyWins(rules []sourcedRule, opts MergeOptions, dedupCount *int) []RuleYAML {
-	// Group by fingerprint; if any source has deny, final is deny
+	// Group by fingerprint; if any source has deny, final is deny. The
+	// winning deny's mode is retained too: an audit-only deny must never
+	// shadow an enforcing deny, and an audit-only deny must not become
+	// enforcing just because another source had an allow rule.
 	type fpEntry struct {
-		rule     RuleYAML
-		sources  []string
-		hasDeny  bool
-		hasAllow bool
+		rule          RuleYAML
+		sources       []string
+		hasDeny       bool
+		hasAllow      bool
+		denyRule      *RuleYAML
+		enforcingDeny *RuleYAML
 	}
 	fpMap := make(map[string]*fpEntry)
 	var order []string
@@ -268,17 +276,34 @@ func applyDenyWins(rules []sourcedRule, opts MergeOptions, dedupCount *int) []Ru
 			entry.sources = append(entry.sources, sr.source)
 			if sr.rule.Action == "deny" {
 				entry.hasDeny = true
+				if entry.denyRule == nil {
+					rule := sr.rule
+					entry.denyRule = &rule
+				}
+				if sr.rule.Mode != "audit" && entry.enforcingDeny == nil {
+					rule := sr.rule
+					entry.enforcingDeny = &rule
+				}
 			}
 			if sr.rule.Action == "allow" {
 				entry.hasAllow = true
 			}
 		} else {
-			fpMap[fp] = &fpEntry{
+			entry := &fpEntry{
 				rule:     sr.rule,
 				sources:  []string{sr.source},
 				hasDeny:  sr.rule.Action == "deny",
 				hasAllow: sr.rule.Action == "allow",
 			}
+			if entry.hasDeny {
+				rule := sr.rule
+				entry.denyRule = &rule
+				if sr.rule.Mode != "audit" {
+					enforcing := sr.rule
+					entry.enforcingDeny = &enforcing
+				}
+			}
+			fpMap[fp] = entry
 			order = append(order, fp)
 		}
 	}
@@ -289,6 +314,11 @@ func applyDenyWins(rules []sourcedRule, opts MergeOptions, dedupCount *int) []Ru
 		r := entry.rule
 		if entry.hasDeny {
 			r.Action = "deny"
+			if entry.enforcingDeny != nil {
+				r.Mode = entry.enforcingDeny.Mode
+			} else if entry.denyRule != nil {
+				r.Mode = entry.denyRule.Mode
+			}
 		}
 		if opts.Annotate {
 			r.Reason = "Source: " + strings.Join(entry.sources, ", ")

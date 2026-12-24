@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -488,6 +489,56 @@ func TestWebhookSinkClientErrorNotRetried(t *testing.T) {
 	}
 	if s.Dropped() != 1 {
 		t.Errorf("dropped = %d, want 1", s.Dropped())
+	}
+}
+
+func TestWebhookSinkDoesNotFollowRedirects(t *testing.T) {
+	var leaked atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("redirect leaked Authorization header: %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+
+	s := NewWebhookSink(WebhookConfig{
+		URL: redirect.URL, BatchSize: 1,
+		Headers: map[string]string{"Authorization": "Bearer secret"},
+	})
+	err := s.Write(context.Background(), sampleEvent(1))
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("expected redirect status error, got %v", err)
+	}
+	if n := leaked.Load(); n != 0 {
+		t.Fatalf("redirect target received %d request(s), want 0", n)
+	}
+	// A redirect is a non-transient rejection, so the batch is not retained.
+	if err := s.Flush(context.Background()); err != nil {
+		t.Fatalf("flush after redirect: %v", err)
+	}
+	if s.Dropped() != 1 {
+		t.Fatalf("dropped = %d, want 1", s.Dropped())
+	}
+}
+
+func TestWebhookSinkOnly2xxIsSuccess(t *testing.T) {
+	rec := &webhookRecorder{status: http.StatusNotModified}
+	ts := httptest.NewServer(rec.handler(t))
+	defer ts.Close()
+
+	s := NewWebhookSink(WebhookConfig{URL: ts.URL, BatchSize: 1})
+	err := s.Write(context.Background(), sampleEvent(1))
+	if err == nil || !strings.Contains(err.Error(), "304") {
+		t.Fatalf("expected 304 to fail, got %v", err)
+	}
+	if s.Dropped() != 1 {
+		t.Fatalf("dropped = %d, want 1", s.Dropped())
 	}
 }
 

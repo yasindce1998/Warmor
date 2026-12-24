@@ -217,8 +217,24 @@ jobs:
       runner: ubuntu-24.04-arm
       target: controller
 
+  image-server-amd64:
+    needs: metadata
+    uses: ./.github/workflows/release-image.yml
+    with:
+      version: ${{ needs.metadata.outputs.version }}
+      runner: ubuntu-24.04
+      target: server
+
+  image-server-arm64:
+    needs: metadata
+    uses: ./.github/workflows/release-image.yml
+    with:
+      version: ${{ needs.metadata.outputs.version }}
+      runner: ubuntu-24.04-arm
+      target: server
+
   images:
-    needs: [image-daemon-amd64, image-daemon-arm64, image-controller-amd64, image-controller-arm64]
+    needs: [image-daemon-amd64, image-daemon-arm64, image-controller-amd64, image-controller-arm64, image-server-amd64, image-server-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -286,7 +302,7 @@ jobs:
           REPOSITORY: ${{ needs.metadata.outputs.repository }}
         run: |
           mkdir promotion
-          for target in daemon controller; do
+          for target in daemon controller server; do
             for arch in amd64 arm64; do
               payload="verified-images/image-${target}-${arch}"
               (cd "$payload" && sha256sum -c IMAGE_SHA256SUMS)
@@ -295,6 +311,7 @@ jobs:
               test "$(docker image inspect "$source" --format '{{.Id}}')" = "$(cat "$payload/${target}-${arch}.image-id")"
               suffix=""
               if [[ "$target" == controller ]]; then suffix=-controller; fi
+              if [[ "$target" == server ]]; then suffix=-server; fi
               image="ghcr.io/${REPOSITORY}${suffix}:build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${arch}"
               docker tag "$source" "$image"
               bash scripts/release-check-ref.sh tag
@@ -365,7 +382,7 @@ jobs:
           status=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>&1 || true)
           grep -q 'HTTP/[^ ]* 404' <<< "$status"
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for image in "ghcr.io/$REPOSITORY" "ghcr.io/$REPOSITORY-controller"; do
+          for image in "ghcr.io/$REPOSITORY" "ghcr.io/$REPOSITORY-controller" "ghcr.io/$REPOSITORY-server"; do
             if docker buildx imagetools inspect "$image:$VERSION" > /dev/null 2> inspect-error; then
               echo "::error::Refusing to overwrite $image:$VERSION"; exit 1
             fi
@@ -381,9 +398,10 @@ jobs:
           VERSION: ${{ needs.metadata.outputs.version }}
           REPOSITORY: ${{ needs.metadata.outputs.repository }}
         run: |
-          for target in daemon controller; do
+          for target in daemon controller server; do
             suffix=""
             if [[ "$target" == controller ]]; then suffix=-controller; fi
+            if [[ "$target" == server ]]; then suffix=-server; fi
             image="ghcr.io/${REPOSITORY}${suffix}"
             bash scripts/release-check-ref.sh tag
             docker buildx imagetools create -t "$image:$VERSION" \
@@ -406,6 +424,12 @@ jobs:
         with:
           subject-name: ghcr.io/${{ needs.metadata.outputs.repository }}-controller
           subject-digest: ${{ steps.promote.outputs.controller }}
+          push-to-registry: true
+      - name: Attest server image
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-name: ghcr.io/${{ needs.metadata.outputs.repository }}-server
+          subject-digest: ${{ steps.promote.outputs.server }}
           push-to-registry: true
       - name: Verify image provenance
         env:

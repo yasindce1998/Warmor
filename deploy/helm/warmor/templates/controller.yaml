@@ -3,7 +3,7 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 ---
@@ -12,7 +12,7 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 rules:
@@ -34,16 +34,16 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "warmor.fullname" . }}-controller
+    name: {{ include "warmor.controllerName" . }}
     namespace: {{ .Release.Namespace }}
 {{- if .Values.controller.watchAllNamespaces }}
 ---
@@ -52,7 +52,7 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 rules:
@@ -66,23 +66,23 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "warmor.fullname" . }}-controller
+    name: {{ include "warmor.controllerName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "warmor.fullname" . }}-controller
+  name: {{ include "warmor.controllerName" . }}
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
     component: controller
@@ -106,7 +106,7 @@ spec:
         {{- include "warmor.selectorLabels" . | nindent 8 }}
         component: controller
     spec:
-      serviceAccountName: {{ include "warmor.fullname" . }}-controller
+      serviceAccountName: {{ include "warmor.controllerName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -169,6 +169,13 @@ spec:
             - {{ printf "--receipts-lsm-enforcement=%t" (and .Values.daemon.lsmEnforce (not .Values.daemon.auditMode)) | quote }}
             - {{ printf "--receipts-default-deny-requested=%t" .Values.daemon.defaultDeny | quote }}
             {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - "--webhook"
+            - "--webhook-address"
+            - {{ printf ":%v" .Values.webhook.port | quote }}
+            - "--webhook-tls-cert=/etc/warmor-webhook/tls.crt"
+            - "--webhook-tls-key=/etc/warmor-webhook/tls.key"
+            {{- end }}
           {{- if .Values.controller.extraArgs }}
           {{- toYaml .Values.controller.extraArgs | nindent 12 }}
           {{- end }}
@@ -176,6 +183,11 @@ spec:
             {{- if .Values.controller.nodeReceipts.enabled }}
             - name: receipts-https
               containerPort: 9443
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - name: webhook
+              containerPort: {{ .Values.webhook.port }}
               protocol: TCP
             {{- end }}
             - name: controller-http
@@ -215,6 +227,11 @@ spec:
               mountPath: /etc/warmor-receipts
               readOnly: true
             {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - name: webhook-tls
+              mountPath: /etc/warmor-webhook
+              readOnly: true
+            {{- end }}
             - name: cache
               mountPath: /var/lib/warmor-controller/cache
             - name: tmp
@@ -237,6 +254,11 @@ spec:
         - name: receipt-tls
           secret:
             secretName: {{ .Values.controller.nodeReceipts.tlsSecretName | quote }}
+        {{- end }}
+        {{- if .Values.webhook.enabled }}
+        - name: webhook-tls
+          secret:
+            secretName: {{ default (include "warmor.webhookTLSSecretName" .) .Values.webhook.existingSecret | quote }}
         {{- end }}
         - name: cache
           emptyDir:

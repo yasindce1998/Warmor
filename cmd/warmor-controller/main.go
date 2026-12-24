@@ -116,6 +116,13 @@ func main() {
 	if receiptServer != nil {
 		defer receiptServer.Close()
 	}
+	webhookServer, err := startWebhook(stop)
+	if err != nil {
+		log.Fatalf("admission webhook: %v", err)
+	}
+	if webhookServer != nil {
+		defer webhookServer.Close()
+	}
 	listener, err := net.Listen("tcp", *metricsAddress)
 	if err != nil {
 		log.Fatalf("controller probes: %v", err)

@@ -82,6 +82,8 @@ jobs:
           docker run --rm "$IMAGE" --version 2>&1 | grep -F -- "$VERSION"
           if [[ "$TARGET" == daemon ]]; then
             docker run --rm "$IMAGE" --validate-policy /etc/warmor/policy.wasm
+          elif [[ "$TARGET" == server ]]; then
+            docker run --rm --entrypoint /warmor-server "$IMAGE" --version 2>&1 | grep -F -- "$VERSION"
           else
             docker run --rm --entrypoint cargo "$IMAGE" --version
             docker run --rm --entrypoint rustup "$IMAGE" target list --installed | grep -Fx wasm32-unknown-unknown

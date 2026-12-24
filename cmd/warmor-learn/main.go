@@ -77,6 +77,10 @@ func main() {
 			}
 			cgroupIDs = append(cgroupIDs, id)
 		}
+		if len(cgroupIDs) == 0 {
+			fmt.Fprintf(os.Stderr, "error: --cgroup was supplied but contains no cgroup IDs (leave it empty to learn from all workloads)\n")
+			os.Exit(1)
+		}
 	}
 
 	cfg := learner.Config{
@@ -191,6 +195,9 @@ func openEvents(path string, follow bool) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("open events: %w", err)
 	}
 	if !info.IsDir() {
+		if follow {
+			return newFollowFileReader(path)
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, fmt.Errorf("open events: %w", err)
@@ -210,6 +217,74 @@ func openEvents(path string, follow bool) (io.ReadCloser, error) {
 	}
 	sort.Strings(files)
 	return &multiFileReader{paths: files}, nil
+}
+
+// followFileReader follows a single log path across rotation: when the path
+// is replaced (rename + recreate, as warmor-daemon FileSink rotates), it drains
+// the previous descriptor and reopens the configured path.
+type followFileReader struct {
+	path string
+	file *os.File
+	info os.FileInfo
+}
+
+func newFollowFileReader(path string) (*followFileReader, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open events: %w", err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("stat events: %w", err)
+	}
+	return &followFileReader{path: path, file: f, info: info}, nil
+}
+
+func (r *followFileReader) Read(p []byte) (int, error) {
+	n, err := r.file.Read(p)
+	if n > 0 {
+		return n, err
+	}
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
+	current, statErr := os.Stat(r.path)
+	if statErr != nil || os.SameFile(r.info, current) {
+		return 0, io.EOF
+	}
+
+	// The path now names a different file. Drain anything appended to the
+	// previous file before rotation, then switch to the replacement.
+	n, drainErr := r.file.Read(p)
+	if n > 0 {
+		return n, drainErr
+	}
+	if drainErr != nil && drainErr != io.EOF {
+		return 0, drainErr
+	}
+	next, openErr := os.Open(r.path)
+	if openErr != nil {
+		return 0, io.EOF
+	}
+	nextInfo, statErr := next.Stat()
+	if statErr != nil || !nextInfo.Mode().IsRegular() {
+		_ = next.Close()
+		return 0, io.EOF
+	}
+	old := r.file
+	r.file, r.info = next, nextInfo
+	_ = old.Close()
+	return r.file.Read(p)
+}
+
+func (r *followFileReader) Close() error {
+	if r.file == nil {
+		return nil
+	}
+	err := r.file.Close()
+	r.file = nil
+	return err
 }
 
 // multiFileReader reads a list of files back to back, opening each lazily.

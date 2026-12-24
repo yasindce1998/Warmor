@@ -13,7 +13,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /warmor-policy-host ./cmd/warmor-policy-host \
  && sha256sum /warmor-policy-host > /POLICY_HOST_SHA256SUMS \
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /warmor-compile ./cmd/warmor-compile \
- && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/yasindce1998/warmor/internal/version.Version=${VERSION}" -o /warmor-controller ./cmd/warmor-controller
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/yasindce1998/warmor/internal/version.Version=${VERSION}" -o /warmor-controller ./cmd/warmor-controller \
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/yasindce1998/warmor/internal/version.Version=${VERSION}" -o /warmor-server ./cmd/warmor-server
 
 # Compile the default policy YAML to WASM. warmor-compile generates Rust and
 # runs cargo, so this stage needs the Rust toolchain and the wasm32 target.
@@ -88,6 +89,16 @@ COPY --from=policy --chmod=0755 /public/etc/warmor-controller /etc/warmor-contro
 COPY --chmod=0644 --from=policy /work/policy.wasm /etc/warmor-controller/default-policy.wasm
 EXPOSE 9090
 ENTRYPOINT ["/warmor-controller"]
+
+# The standalone policy server (warmor-server). It is a control-plane
+# Deployment, not a node agent: single writer, local durable state and
+# authenticated TLS. Run unprivileged.
+# Build with: docker build --target server -f deploy/Dockerfile .
+FROM gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2 AS server
+COPY --from=builder /warmor-server /warmor-server
+EXPOSE 8443
+USER 65532:65532
+ENTRYPOINT ["/warmor-server"]
 
 FROM gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2 AS daemon
 COPY --from=builder /warmor-daemon /warmor-daemon

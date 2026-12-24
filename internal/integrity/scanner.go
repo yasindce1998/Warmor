@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -52,43 +53,107 @@ func scanRootFS(rootfs string, execDirs []string) (*Database, error) {
 	defer root.Close()
 
 	for _, dir := range execDirs {
-		fullDir := filepath.Join(rootfs, dir)
-		if _, err := os.Stat(fullDir); os.IsNotExist(err) {
-			continue
-		}
-
-		err := filepath.Walk(fullDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return nil
-			}
-			relPath, _ := filepath.Rel(rootfs, path)
-			if info.IsDir() {
-				if pseudoFSDirs[filepath.ToSlash(relPath)] {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !isExecutable(info, runtime.GOOS) {
-				return nil
-			}
-
-			relPath = "/" + filepath.ToSlash(relPath)
-
-			// Hash through the rootfs so symlinks such as /bin/sh -> /bin/busybox
-			// resolve inside the container image rather than on the host.
-			hash, err := hashInRoot(root, relPath)
-			if err != nil {
-				return nil
-			}
-			db.Binaries[relPath] = hash
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("walk %s: %w", fullDir, err)
-		}
+		// Resolve every directory alias inside the image root, preserving the
+		// logical path as the database key (e.g. both /bin/tool and
+		// /usr/bin/tool on merged-/usr images where /bin -> usr/bin).
+		scanRootDir(root, dir, db, nil)
 	}
 
 	return db, nil
+}
+
+// scanRootDir walks one logical directory path inside root, following
+// directory symlinks only when they stay inside root. ancestors holds the
+// resolved identities of the current directory chain so a symlink cycle is
+// skipped instead of recursed into forever. Errors on individual entries are
+// treated as unreadable and skipped, matching the previous best-effort walk.
+func scanRootDir(root *os.Root, relDir string, db *Database, ancestors []os.FileInfo) {
+	slashRel := filepath.ToSlash(relDir)
+	if pseudoFSDirs[slashRel] {
+		return
+	}
+	resolved, err := resolveInRoot(root, relDir)
+	if err != nil {
+		return
+	}
+	info, err := root.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(ancestor, info) {
+			return
+		}
+	}
+	ancestors = append(ancestors, info)
+
+	f, err := root.Open(resolved)
+	if err != nil {
+		return
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+
+	for _, entry := range entries {
+		rel := filepath.Join(relDir, entry.Name())
+		if relDir == "." {
+			rel = entry.Name()
+		}
+		if pseudoFSDirs[filepath.ToSlash(rel)] {
+			continue
+		}
+		entryPath := filepath.Join(resolved, entry.Name())
+		linfo, err := root.Lstat(entryPath)
+		if err != nil {
+			continue
+		}
+		if linfo.IsDir() {
+			scanRootDir(root, rel, db, ancestors)
+			continue
+		}
+		key := "/" + filepath.ToSlash(rel)
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			resolved, err := resolveInRoot(root, rel)
+			if err != nil {
+				continue
+			}
+			target, err := root.Stat(resolved)
+			if err != nil {
+				continue
+			}
+			if target.IsDir() {
+				scanRootDir(root, rel, db, ancestors)
+				continue
+			}
+			// Preserve the existing behavior for file symlinks: a link to a
+			// regular file is recorded under its logical alias and resolved
+			// inside root by hashInRoot.
+			if !target.Mode().IsRegular() {
+				continue
+			}
+			hash, err := hashInRoot(root, key)
+			if err != nil {
+				continue
+			}
+			db.Binaries[key] = hash
+			continue
+		}
+		if !linfo.Mode().IsRegular() || !isExecutable(linfo, runtime.GOOS) {
+			continue
+		}
+
+		// Hash through the rootfs so symlinks such as /bin/sh -> /bin/busybox
+		// resolve inside the container image rather than on the host.
+		hash, err := hashInRoot(root, key)
+		if err != nil {
+			continue
+		}
+		db.Binaries[key] = hash
+	}
 }
 
 // ScanPaths scans specific file paths and builds an integrity database.
