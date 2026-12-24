@@ -86,19 +86,38 @@ func TestValidPolicyAllowed(t *testing.T) {
 	}
 }
 
+func specOf(p map[string]any) map[string]any {
+	spec, ok := p["spec"].(map[string]any)
+	if !ok {
+		panic("test policy spec is not an object")
+	}
+	return spec
+}
+
+func firstRuleOf(p map[string]any) map[string]any {
+	rules, ok := specOf(p)["rules"].([]any)
+	if !ok || len(rules) == 0 {
+		panic("test policy has no rules")
+	}
+	rule, ok := rules[0].(map[string]any)
+	if !ok {
+		panic("test policy rule is not an object")
+	}
+	return rule
+}
+
 func TestInvalidPolicyDeniedWithoutOperandEcho(t *testing.T) {
 	cases := []struct {
 		name string
 		mut  func(map[string]any)
 		want string
 	}{
-		{"missing name", func(p map[string]any) { p["spec"].(map[string]any)["name"] = "" }, "spec.name"},
+		{"missing name", func(p map[string]any) { specOf(p)["name"] = "" }, "spec.name"},
 		{"bad action", func(p map[string]any) {
-			p["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["action"] = "block"
+			firstRuleOf(p)["action"] = "block"
 		}, "action"},
 		{"bad condition", func(p map[string]any) {
-			rule := p["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)
-			rule["conditions"] = map[string]any{"all": []any{map[string]any{"comm": map[string]any{"any_of": "secret-operand-value"}}}}
+			firstRuleOf(p)["conditions"] = map[string]any{"all": []any{map[string]any{"comm": map[string]any{"any_of": "secret-operand-value"}}}}
 		}, "failed validation"},
 	}
 	for _, tc := range cases {

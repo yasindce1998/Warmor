@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,9 @@ func TestLearn_Follow(t *testing.T) {
 // after the daemon rotates it by renaming the active file and creating a new
 // one, rather than staying attached to the archived descriptor.
 func TestFollowFileReaderDrainsRotatedFileBeforeReopen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows cannot rename a file while another handle has it open")
+	}
 	dir := t.TempDir()
 	path := writeFile(t, filepath.Join(dir, "events.ndjson"), "old\n")
 	rotated := path + ".1"
@@ -167,6 +171,9 @@ func TestFollowFileReaderDrainsRotatedFileBeforeReopen(t *testing.T) {
 }
 
 func TestLearn_FollowRotation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows cannot rename a file while another handle has it open")
+	}
 	old := followPollInterval
 	followPollInterval = 5 * time.Millisecond
 	t.Cleanup(func() { followPollInterval = old })
