@@ -46,6 +46,7 @@ var (
 	driftImageKey            = flag.String("drift-image-key", "", "Deprecated and ignored: arbitrary grouping keys are not workload image identity; --drift currently collects locally only")
 	showVersion              = flag.Bool("version", false, "Show version and exit")
 	evalTimeout              = flag.Duration("eval-timeout", 50*time.Millisecond, "Deadline for one WASM policy evaluation; a policy exceeding it is denied (fail closed)")
+	wasmPoolSize             = flag.Int("wasm-pool-size", 0, "Number of in-process WASM policy instances (0 = runtime.NumCPU(); event handling is serial, so 1 lowers memory use)")
 	atomicGenerations        = flag.Bool("experimental-atomic-generations", false, "Opt into experimental Linux generation activation (requires --require-lsm; not production validated)")
 	supervisedPolicyHost     = flag.Bool("experimental-supervised-policy-host", false, "Run all policy decoding/compilation/evaluation in a pinned child process (Linux, requires --verify-key; experimental)")
 	policyHostPath           = flag.String("policy-host", "", "Absolute path to trusted warmor-policy-host executable (requires explicit experimental opt-in)")
@@ -332,6 +333,12 @@ func runDaemon(stop <-chan struct{}) {
 	if *onIncompleteInput != "log" && *onIncompleteInput != "audit" && *onIncompleteInput != "deny" {
 		daemonFatalf("❌ invalid --on-incomplete-input %q (valid: log, audit, deny)", *onIncompleteInput)
 	}
+	if *wasmPoolSize < 0 {
+		daemonFatalf("❌ invalid --wasm-pool-size %d (must be >= 0; 0 uses runtime.NumCPU())", *wasmPoolSize)
+	}
+	if *wasmPoolSize > 0 && *supervisedPolicyHost {
+		daemonFatal("❌ --wasm-pool-size cannot be combined with --experimental-supervised-policy-host")
+	}
 
 	digests, err := loadIntegrityDigests(*integrityMode, *integrityDB)
 	if err != nil {
@@ -364,6 +371,7 @@ func runDaemon(stop <-chan struct{}) {
 
 		PolicyVerifyKey:  pub,
 		EvalTimeout:      *evalTimeout,
+		WASMPoolSize:     *wasmPoolSize,
 		IntegrityMode:    *integrityMode,
 		IntegrityDigests: digests,
 		EscapeDetect:     *escapeDetect,

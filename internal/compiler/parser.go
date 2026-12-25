@@ -40,6 +40,10 @@ func Parse(data []byte) (*Policy, error) {
 		Variables:     raw.Variables,
 		DefaultAction: raw.DefaultAction,
 	}
+	if raw.RequireCompleteCapture != nil {
+		policy.RequireCompleteCapture = *raw.RequireCompleteCapture
+		policy.requireCompleteCaptureExplicit = true
+	}
 
 	for i, rr := range raw.Rules {
 		rule, err := parseRule(rr, policy.Variables)
@@ -70,12 +74,13 @@ func validateDocumentFraming(data []byte) error {
 }
 
 type rawPolicy struct {
-	Name          string                 `yaml:"name"`
-	Version       int                    `yaml:"version"`
-	Description   string                 `yaml:"description,omitempty"`
-	Variables     map[string]interface{} `yaml:"variables,omitempty"`
-	Rules         []rawRule              `yaml:"rules"`
-	DefaultAction string                 `yaml:"default_action"`
+	Name                   string                 `yaml:"name"`
+	Version                int                    `yaml:"version"`
+	Description            string                 `yaml:"description,omitempty"`
+	Variables              map[string]interface{} `yaml:"variables,omitempty"`
+	Rules                  []rawRule              `yaml:"rules"`
+	DefaultAction          string                 `yaml:"default_action"`
+	RequireCompleteCapture *bool                  `yaml:"require_complete_capture,omitempty"`
 }
 
 type rawRule struct {

@@ -1,8 +1,8 @@
 # Warmor Feature Status
 
-**Source snapshot:** `main` at [`99eb25a`](https://github.com/yasindce1998/Warmor/commit/99eb25a), checked 2026-12-01. Hosted results below are tied to the cited revisions. The [readiness checklist](PRODUCTION_READINESS_CHECKLIST.md) tracks open gates.
+**Source snapshot:** Detailed matrix last fully audited on `main` at [`99eb25a`](https://github.com/yasindce1998/Warmor/commit/99eb25a) (checked 2026-12-01), with targeted updates through [`4b37d1d`](https://github.com/yasindce1998/Warmor/commit/4b37d1d) (2026-12-25). Hosted results below are tied to the cited revisions. The [readiness checklist](PRODUCTION_READINESS_CHECKLIST.md) tracks open gates.
 
-> **Later merges not re-audited here.** Rows were last reviewed at `99eb25a`. Later merged work includes the controller publication precondition fix ([#94](https://github.com/yasindce1998/Warmor/pull/94)), the signed-publication design ([#96](https://github.com/yasindce1998/Warmor/pull/96)) and the opt-in signed controller publication envelope ([#97](https://github.com/yasindce1998/Warmor/pull/97)). Treat the checklist and the linked design docs as the more recent record for those, and verify any row against the code before relying on it.
+> **Later merges (delta since `99eb25a`):** Merged work includes the controller publication precondition fix ([#94](https://github.com/yasindce1998/Warmor/pull/94)), the signed-publication design ([#96](https://github.com/yasindce1998/Warmor/pull/96)), the opt-in signed controller publication envelope ([#97](https://github.com/yasindce1998/Warmor/pull/97)), the Go `1.26.12` / `x/net` `v0.64.0` bump (`045afce`), workload-scoping qualification decisions ([#115](https://github.com/yasindce1998/Warmor/pull/115)), the macOS ESF client rewrite against the real Endpoint Security API ([#131](https://github.com/yasindce1998/Warmor/pull/131)), and Kubernetes server mode, validating admission webhook, and scan fixes ([#149](https://github.com/yasindce1998/Warmor/pull/149)). The [activation-mode convergence plan](design/activation-mode-convergence.md) tracks unifying the overlapping opt-in modes. Unchanged rows were last verified at `99eb25a`; verify any row against the code before relying on it.
 
 This page distinguishes merged implementation from pending work and deployment
 evidence. **Warmor is not production-ready; no release is cleared by this status
@@ -118,7 +118,7 @@ The table summarizes merged work, with the remaining boundaries of each area.
 | Feature | Status | What works today | Known gaps |
 |---------|--------|------------------|------------|
 | YAML DSL + `warmor-compile` | Shipped | Strict unknown-key, variable, rule-name, operator/type and numeric-range validation. YAML argv reads captured space-joined argv, not the executable path; network operation reads the actual event operation. Invalid WASM actions fail closed and are not cached/synced | Needs `cargo` and the wasm32 target. Newly compiled argv/network-operation rules require ABI 5 agents. Missing/truncated sensor inputs remain a coverage limitation; see the authoring guide |
-| Capture-quality policy controls (ABI 6) | Partial | `require_complete_capture` declarations enable a host-side check; `--on-incomplete-input` chooses `log` (default), `audit` or `deny` | The check applies to declared fields with capture-quality information. It cannot recover observations dropped upstream |
+| Capture-quality policy controls (ABI 6) | Partial | Top-level `require_complete_capture: true` (or legacy `variables.require_complete_capture: true`) declarations enable a host-side check; `--on-incomplete-input` chooses `log` (default), `audit` or `deny` | The check applies to declared fields with capture-quality information. It cannot recover observations dropped upstream |
 | YAML policy passed directly to `warmor-daemon --policy x.yaml` | Partial | The daemon compiles the YAML at load time | Needs `cargo` and the wasm32 target **on the enforcing host**. The distroless container image has neither. Pass a precompiled `.wasm` instead. |
 | `examples/policies/*.yaml` | Shipped | 7 example policies, all validate | CI validates every YAML policy with `warmor-compile --validate` and fails on an invalid one. |
 | `policies/yaml-example/**` | Shipped | 53 categorized YAML policies, all pass `warmor-compile --validate` | Not tested against live events in CI |
@@ -136,10 +136,12 @@ The table summarizes merged work, with the remaining boundaries of each area.
 
 ### Current defaults and resource boundaries (source, not measurements)
 
-- [`internal/enforcer/enforcer.go`](../internal/enforcer/enforcer.go) creates
-  `runtime.NumCPU()` in-process WASM instances at startup **and reload**, while
-  event handling remains serial; no daemon pool-size flag or cgroup-memory-aware
-  sizing is shipped. The default is not a single instance or `GOMAXPROCS`.
+- [`internal/enforcer/enforcer.go`](../internal/enforcer/enforcer.go) defaults to
+  `runtime.NumCPU()` in-process WASM instances at startup **and reload** when
+  `--wasm-pool-size` is `0` (default), while event handling remains serial.
+  Operators can pass `--wasm-pool-size 1` to avoid per-CPU instance memory
+  overhead; cgroup-memory-aware auto-sizing is not shipped. The default is not
+  a single instance or `GOMAXPROCS`.
 - [`internal/wasm/runtime.go`](../internal/wasm/runtime.go) limits each instance
   to 256 × 64 KiB pages (**16 MiB**), not total daemon RSS. Guest initialization
   defaults to **5 s per initialization entry point** (load/probe, pool build or

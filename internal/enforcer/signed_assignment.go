@@ -39,7 +39,7 @@ func (e *Enforcer) ActivateAssignment(path string, policy assignment.Policy, com
 		return errors.New("signed controller mode refuses fleet activation")
 	}
 	if e.generations != nil {
-		return errors.New("signed assignments with atomic generations are unsupported until one separately reviewed activation/commit-recovery integration is validated")
+		return errSignedAssignmentGenerationsActivate
 	}
 	if len(e.verifyKey) != ed25519.PublicKeySize {
 		return errors.New("signed assignment requires an artifact verification key")

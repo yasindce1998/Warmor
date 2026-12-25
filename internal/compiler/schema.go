@@ -20,11 +20,13 @@ type Policy struct {
 	// before evaluating it. It is a request for a gate, not a guest assertion
 	// of input completeness: the host derives quality from kernel telemetry.
 	//
-	// The YAML parser decodes into its own rawPolicy struct, so compiled YAML
-	// opts in by setting `variables: {require_complete_capture: true}` (see
-	// Validate). Direct Policy construction and hand-written WASM modules can
-	// set the declaration bit directly.
-	RequireCompleteCapture bool `yaml:"require_complete_capture,omitempty"`
+	// Compiled YAML policies may set top-level `require_complete_capture: true`
+	// directly, or use the legacy `variables: {require_complete_capture: true}`
+	// form (honored only when the top-level key is omitted). Direct Policy
+	// construction and hand-written WASM modules can set the declaration bit
+	// directly.
+	RequireCompleteCapture         bool `yaml:"require_complete_capture,omitempty"`
+	requireCompleteCaptureExplicit bool
 }
 
 type Rule struct {
@@ -66,11 +68,10 @@ type ConditionOperator struct {
 }
 
 func (p *Policy) Validate() error {
-	// YAML opt-in for the capture-quality gate. The parser does not yet have a
-	// dedicated top-level key (rawPolicy is decoded strictly), so the declared
-	// variable is lifted into the typed field here. It is still only a worker
-	// observation of the policy's need; the host owns completeness.
-	if !p.RequireCompleteCapture {
+	// Backwards-compatible fallback for older YAML policies that opt in via
+	// `variables: {require_complete_capture: true}`. When the top-level key is
+	// explicitly provided in YAML (even as false), it takes precedence.
+	if !p.RequireCompleteCapture && !p.requireCompleteCaptureExplicit {
 		if v, ok := p.Variables["require_complete_capture"]; ok {
 			if b, isBool := v.(bool); isBool && b {
 				p.RequireCompleteCapture = true
