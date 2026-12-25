@@ -90,8 +90,15 @@ func resolveSupervisedPolicyPath(path string) (string, error) {
 	return resolvePolicyRevisionPath(abs)
 }
 
-func inProcessBackend(ctx context.Context, rt *wasm.Runtime, timeout time.Duration) (*policyBackend, error) {
-	pool, err := wasm.NewPool(ctx, rt, runtime.NumCPU())
+func effectiveWASMPoolSize(size int) int {
+	if size <= 0 {
+		return runtime.NumCPU()
+	}
+	return size
+}
+
+func inProcessBackend(ctx context.Context, rt *wasm.Runtime, timeout time.Duration, poolSize int) (*policyBackend, error) {
+	pool, err := wasm.NewPool(ctx, rt, effectiveWASMPoolSize(poolSize))
 	if err != nil {
 		_ = rt.Close(ctx)
 		return nil, err
@@ -135,7 +142,11 @@ func (e *Enforcer) candidateBackend(path string, data []byte) (*policyBackend, e
 		ev.SetTimeout(e.evalTimeout)
 		return &policyBackend{evaluator: ev, pool: pool, runtime: rt}, nil
 	}
-	rt, err := wasm.NewRuntime(e.ctx, wasm.RuntimeConfig{CacheDir: wasm.DefaultCacheDir()})
+	poolSize := effectiveWASMPoolSize(e.wasmPoolSize)
+	rt, err := wasm.NewRuntime(e.ctx, wasm.RuntimeConfig{
+		CacheDir: wasm.DefaultCacheDir(),
+		PoolSize: poolSize,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +154,7 @@ func (e *Enforcer) candidateBackend(path string, data []byte) (*policyBackend, e
 		_ = rt.Close(e.ctx)
 		return nil, err
 	}
-	return inProcessBackend(e.ctx, rt, e.evalTimeout)
+	return inProcessBackend(e.ctx, rt, e.evalTimeout, poolSize)
 }
 
 // Test fixtures may construct an in-process Enforcer directly. Adopt that

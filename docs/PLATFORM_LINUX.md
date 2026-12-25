@@ -343,6 +343,7 @@ sudo aa-complain /usr/local/bin/warmor-daemon
 | `--integrity-db` / `--integrity-mode` | — | Content-hash exec integrity: a sleepable LSM program hashes each exec with IMA and refuses (`enforce`) or reports (`audit`) binaries whose SHA-256 is not in the database. Requires `CONFIG_IMA` with SHA-256. See [supply-chain-integrity.md](supply-chain-integrity.md). |
 | `--escape-detect` | — | `alert` or `deny`: match container-breakout patterns (mount sources, cross-cgroup ptrace, runtime socket connects) on container cgroups. `deny` also terminates the process. See [escape-detection.md](escape-detection.md). |
 | `--eval-timeout` | `50ms` | Per-evaluation WASM deadline; a policy exceeding it fails closed (DENY). |
+| `--wasm-pool-size` | `0` (`NumCPU`) | Number of in-process WASM policy instances. Event handling is currently serial, so `1` avoids per-CPU memory overhead on multi-core hosts. |
 
 Posture guidance for combining these flags is in
 [SECURITY_POSTURE.md](SECURITY_POSTURE.md).

@@ -1,0 +1,54 @@
+# Activation-mode convergence plan
+
+**Status:** Design audit and convergence roadmap (based on `main` at `4b37d1d`, 2026-12-25).
+
+Warmor currently has **five overlapping policy-activation and trust modes** plus **node receipts**, each guarded by ad-hoc cross-mode rejection checks in [`newEnforcer`](../../internal/enforcer/enforcer.go), [`activatePolicy`](../../internal/enforcer/reload.go), [`ActivateAssignment`](../../internal/enforcer/signed_assignment.go), [`prepareControllerActivation`](../../internal/enforcer/controller_publication.go), and [`cmd/warmor-daemon/main.go`](../../cmd/warmor-daemon/main.go). This document records the current compatibility matrix directly from code and proposes an incremental path to a single coherent activation pipeline.
+
+## Current compatibility matrix
+
+| Mode | Commit ordering | Kernel atomicity | Incompatibilities enforced on `main` | Primary source |
+|---|---|---|---|---|
+| **Legacy in-process** (default) | `prepareKernel` -> `durableCommit` -> userspace swap -> `cache.Clear()` | Non-atomic (allow-on-miss window; rollback failure degrades enforcement) | None by itself; acts as fallback host for other modes | [`internal/enforcer/reload.go`](../../internal/enforcer/reload.go) |
+| **Atomic generations** (`--experimental-atomic-generations --require-lsm`) | Register generation -> **kernel pointer commit** -> `durableCommit` -> retire old after drain (`ErrActivationPending` retains both evaluators) | Single-pointer swap on Linux BPF-LSM | Linux only, requires `--require-lsm`, rejects `--no-lsm`, rejects YAML startup policy, rejects `SignedAssignment` / `ExpectedAssignment`, rejects `Telemetry`, rejects signed controller publication | [`internal/enforcer/generation.go`](../../internal/enforcer/generation.go) |
+| **Supervised policy host** (`--experimental-supervised-policy-host`) | Stages verified bytes into pinned `warmor-policy-host` child before kernel commit | Follows host map mode (works with legacy or atomic generations in VM CI) | Linux only, requires `--verify-key` and compiled `.wasm`, rejects `--wasm-pool-size > 0`, rejects `SignedAssignment`, rejects signed controller publication | [`internal/enforcer/backend.go`](../../internal/enforcer/backend.go) |
+| **Signed fleet assignments** (`--signed-assignments`) | `agentstore` sole-store authority; `checkAssignment` validates digest/ABI/compiler/posture before commit | Legacy non-atomic only | Requires `--verify-key`, disables generic `ReloadPolicy` / `ActivatePolicy`, rejects `AtomicGenerations`, rejects `SupervisedBackend`, rejects signed controller publication, seals legacy telemetry | [`internal/enforcer/signed_assignment.go`](../../internal/enforcer/signed_assignment.go) |
+| **Signed controller publication** (`NewControllerPublication` / `--publication-*`) | `checkControllerPublication` + checkpointed commit; `controllerFault` latch on indeterminate/rollback failure | Legacy non-atomic only | Requires `AuditMode: true` (`Posture{Audit: true}`), disables generic reload and fleet activation, rejects `AtomicGenerations`, `SupervisedBackend`, `PolicyVerifyKey`, `SignedAssignment`, `ExpectedAssignment`, `DefaultDeny`, `Telemetry`, `LearningMode` | [`internal/enforcer/controller_publication.go`](../../internal/enforcer/controller_publication.go) |
+| **Node receipts** (`--node-receipts`) | Reads committed `nodereceipt.Activation` snapshot under `activationMu` | Independent of map mode | Self-report only (not attestation); does not allocate a telemetry collector or lease | [`internal/enforcer/receipt.go`](../../internal/enforcer/receipt.go) |
+
+## Why these modes clash
+
+Three distinct axes are currently entangled instead of composed:
+
+1. **Trust & authority source** (unsigned file, detached `--verify-key`, signed fleet assignment, signed controller publication).
+2. **Execution backend** (in-process Wazero pool vs. supervised `warmor-policy-host` child).
+3. **Kernel activation mechanism** (legacy in-place map rebuild vs. single-pointer generation swap).
+
+Because the two activation mechanisms have **inverted commit orders** (legacy runs `durableCommit` before the userspace swap and after `prepareKernel`; atomic generations run the kernel pointer commit *before* `durableCommit` and expose `ErrActivationPending`), every authority source that owns a durable store (`agentstore` for signed assignments, checkpoint ledger for controller publications) must separately prove its recovery semantics against each mechanism.
+
+## Recommended convergence sequence
+
+Each phase should be a standalone, reviewable PR with explicit VM or fake-platform regression coverage:
+
+### Phase 1: Unify activation errors and preflight checks behind a single descriptor *(implemented for `internal/enforcer`)*
+- [`internal/enforcer/activation_mode.go`](../../internal/enforcer/activation_mode.go) introduces `policyAuthority`, `executionBackend`, `mapActivation`, `activationMode`, and `resolveActivationMode` so startup validation in `newEnforcer` enforces one compatibility matrix instead of inline checks, with shared error values reused by `reload.go` and `signed_assignment.go`.
+- External CLI flags and existing rejection error strings remain unchanged. CLI-level preflight checks in `cmd/warmor-daemon` remain separate because they surface flag-specific remediation messages.
+
+### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`)
+- Standardize on the atomic-generation lifecycle (`ErrActivationPending` with idempotent retry of the *same* immutable revision) rather than trying to support two opposite commit orders forever.
+- Document and test crash/restart recovery for `ErrActivationPending`: specifically, what happens when the kernel pointer has flipped but the durable store write failed and the daemon restarts before retry.
+- Verify how `telemetry.Snapshot` attaches per-generation rather than sealing the single legacy collector (required for canary analysis under atomic generations).
+
+### Phase 3: Enable atomic generations for signed modes (one at a time)
+1. **Signed fleet assignments + atomic generations:** Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract. Add restart/recovery tests covering crash before and after the pointer flip.
+2. **Signed controller publication + atomic generations:** Replace `controllerFault` on rollback failure with atomic-generation rollback-free staging (a rejected candidate never mutates the live map), while keeping `AuditMode` enforced until enforce-mode qualification finishes.
+3. **Supervised policy host + signed assignments:** Once Phase 2's staging contract is shared, `candidateBackend` already separates metadata observation (`policymeta.Source`) from in-process WASM loading; extend `agentstore` to carry the child-observed metadata contract and run the existing supervised VM suite with `--signed-assignments`.
+
+### Phase 4: Flip the Linux default
+- Only after Phases 2–3 pass on supported kernels in CI (`lsm-test.yml`, `daemon-outcome-vm.yml`, `supervised-host-outcomes.yml`), make atomic generations the default on Linux hosts where BPF-LSM generation dispatch is available, keeping the legacy path only as an explicit fallback (or retiring it for non-atomic-capable kernels only).
+- Consolidate the `enforcer.Options` documentation and remove experimental warnings only when the matrix shrinks to a single default path.
+
+## Non-goals for this plan
+
+- Does not change enforcement defaults (`--audit`, `--lsm-enforce`, `--require-lsm`, `--default-deny`).
+- Does not enable Kubernetes pod-selector routing (tracked separately in [`docs/design/node-workload-coordinator.md`](node-workload-coordinator.md)).
+- Does not turn node receipts into remote attestation.
