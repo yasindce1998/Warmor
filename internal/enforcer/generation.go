@@ -15,6 +15,7 @@ import (
 	"github.com/yasindce1998/warmor/internal/kernelmap"
 	"github.com/yasindce1998/warmor/internal/platform"
 	"github.com/yasindce1998/warmor/internal/policymeta"
+	"github.com/yasindce1998/warmor/internal/telemetry"
 	"github.com/yasindce1998/warmor/internal/wasm"
 	"github.com/yasindce1998/warmor/pkg/api"
 )
@@ -252,6 +253,9 @@ func (e *Enforcer) finishGeneration() error {
 	if p.old.backend != current.backend {
 		closeEvaluationGeneration(p.old)
 	}
+	if e.generationTelemetry != nil {
+		e.generationTelemetry.Retire(p.old.id)
+	}
 	g.pending = nil
 	return generationvm.Checkpoint(ctx, "retired", p.old.id, nil)
 }
@@ -262,7 +266,7 @@ func closeEvaluationGeneration(s *evaluationGeneration) {
 
 // activateGeneration is called with activationMu held. Kernel Activate is the
 // irreversible live commit. A failed disk barrier after it is NOT rollback.
-func (e *Enforcer) activateGeneration(path string, commit func() error) error {
+func (e *Enforcer) activateGeneration(path string, commit func() error, genTelemetry *telemetry.Snapshot) error {
 	g := e.generations
 	if g.abortID != 0 {
 		if err := g.kernel.Abort(g.abortID); err != nil && !errors.Is(err, kernelmap.ErrStaleGeneration) {
@@ -328,7 +332,20 @@ func (e *Enforcer) activateGeneration(path string, commit func() error) error {
 	e.decisionMu.Lock()
 	g.mu.Lock()
 	g.states[state.id] = state // register before the kernel can emit this ID
+	telemetryRegistered := false
+	if genTelemetry != nil && e.generationTelemetry != nil {
+		if err := e.generationTelemetry.Activate(state.id, *genTelemetry); err != nil {
+			delete(g.states, state.id)
+			g.mu.Unlock()
+			e.decisionMu.Unlock()
+			return errors.Join(err, e.abortGenerationCandidate(state.id))
+		}
+		telemetryRegistered = true
+	}
 	if err := g.kernel.Activate(state.id); err != nil {
+		if telemetryRegistered {
+			e.generationTelemetry.Retire(state.id)
+		}
 		delete(g.states, state.id)
 		g.mu.Unlock()
 		e.decisionMu.Unlock()

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/yasindce1998/warmor/internal/crypto"
 	"github.com/yasindce1998/warmor/internal/enforcer"
@@ -101,6 +103,7 @@ func (s policyRevisionStager) updateHandler(policyPath string, activate func(str
 	// fresh revision would lose the disk recovery owner after the kernel commit.
 	var pending *stagedPolicyRevision
 	var pendingID string
+	var pendingPriorPrev string
 	return func(a *policyserver.PolicyAssignment, data []byte) error {
 		id := fmt.Sprintf("%s/%d/%s", a.PolicyID, a.Version, a.WASMHash)
 		if pending != nil {
@@ -110,19 +113,24 @@ func (s policyRevisionStager) updateHandler(policyPath string, activate func(str
 				return err
 			}
 			pending.discard()
-			pending = nil
+			removeSupersededRevision(pending.root, pendingPriorPrev)
+			pending, pendingPriorPrev = nil, ""
 			if id == pendingID {
 				return nil
 			}
 		}
 		r, err := s.stage(policyPath, a, data)
 		if err == nil {
+			priorPrev := readRevisionLink(r.root, "previous")
 			err = activate(r.modulePath, r.commit)
 			if errors.Is(err, enforcer.ErrActivationPending) {
-				pending, pendingID = r, id
+				pending, pendingID, pendingPriorPrev = r, id, priorPrev
 			} else {
-				pending = nil
+				pending, pendingPriorPrev = nil, ""
 				r.discard()
+				if err == nil {
+					removeSupersededRevision(r.root, priorPrev)
+				}
 			}
 		}
 		if err != nil {
@@ -131,5 +139,35 @@ func (s policyRevisionStager) updateHandler(policyPath string, activate func(str
 		}
 		log.Printf("✓ Activated policy %s v%d (%s)", a.PolicyID, a.Version, a.WASMHash)
 		return nil
+	}
+}
+
+func readRevisionLink(root, name string) string {
+	target, err := os.Readlink(filepath.Join(root, name))
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(target)
+}
+
+// removeSupersededRevision deletes only the exact prior "previous" directory
+// that this serialized activation replaced, leaving any unrelated interrupted
+// revision-* directories untouched. Failures are logged without turning an
+// already-committed activation into an error.
+func removeSupersededRevision(root, name string) {
+	if len(name) <= len("revision-") || name[:len("revision-")] != "revision-" {
+		return
+	}
+	cur := readRevisionLink(root, "current")
+	prev := readRevisionLink(root, "previous")
+	if cur == "" || prev == "" || name == cur || name == prev {
+		return
+	}
+	if err := os.RemoveAll(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("⚠ Failed to remove superseded policy revision %s in %s: %v", name, root, err)
+		return
+	}
+	if err := syncPolicyDir(root); err != nil {
+		log.Printf("⚠ Failed to sync policy revision directory %s: %v", root, err)
 	}
 }

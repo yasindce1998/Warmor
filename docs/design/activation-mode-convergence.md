@@ -33,17 +33,25 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 - [`internal/enforcer/activation_mode.go`](../../internal/enforcer/activation_mode.go) introduces `policyAuthority`, `executionBackend`, `mapActivation`, `activationMode`, and `resolveActivationMode` so startup validation in `newEnforcer` enforces one compatibility matrix instead of inline checks, with shared error values reused by `reload.go` and `signed_assignment.go`.
 - External CLI flags and existing rejection error strings remain unchanged. CLI-level preflight checks in `cmd/warmor-daemon` remain separate because they surface flag-specific remediation messages.
 
-### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`) *(contract tested; crash recovery & per-generation telemetry open)*
+### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`) *(wired; VM & crash-continuity gates open)*
 - Standardize on the atomic-generation lifecycle (`prepare -> activate -> durableCommit -> drain -> acknowledgeDrain`, with `ErrActivationPending` reporting `ActivationUncertain() == true`).
-- [`internal/enforcer/generation_recovery_test.go`](../../internal/enforcer/generation_recovery_test.go) now verifies lifecycle ordering, path-change refusal while pending, tampered-bytes refusal before commit, and `durableCommit` idempotency (not re-invoked after drain failure once it succeeds).
-- Remaining gates before Phase 3:
-  - Wire [`prunePolicyRevisions`](../../cmd/warmor-daemon/policyrevision.go) into the daemon's serialized publication owner after durable barriers, and prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry.
-  - Review and wire [`telemetry.GenerationCollector`](../../internal/telemetry/generation.go) (bounded `<= 2` overlapping generation slots with a single monotonic session-wide sequence) into `internal/enforcer` with combined VM evidence; legacy `telemetry.Collector` remains intentionally rejected via `errGenerationTelemetryUnsupported`.
+- [`internal/enforcer/generation_recovery_test.go`](../../internal/enforcer/generation_recovery_test.go) verifies lifecycle ordering, path-change refusal while pending, tampered-bytes refusal before commit, and `durableCommit` idempotency (not re-invoked after drain failure once it succeeds).
+- `policyRevisionStager.updateHandler` removes the exact prior `previous` directory it replaced once commit/recovery succeeds (leaving unrelated interrupted `revision-*` directories untouched); [`prunePolicyRevisions`](../../cmd/warmor-daemon/policyrevision.go) provides an explicit, fail-closed sweep for orphaned directories.
+- [`telemetry.GenerationCollector`](../../internal/telemetry/generation.go) is wired via `Options.GenerationTelemetry` and `Enforcer.ActivateGenerationTelemetry` (bounded `<= 2` overlapping slots, registered before `kernel.Activate`, retired on failure or post-drain). Legacy `telemetry.Collector` remains intentionally rejected on atomic generations via `errGenerationTelemetryUnsupported`.
+- Remaining gate before Phase 3: prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry (combined VM evidence).
 
 ### Phase 3: Enable atomic generations for signed modes (one at a time)
-1. **Signed fleet assignments + atomic generations:** Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract. Add restart/recovery tests covering crash before and after the pointer flip.
-2. **Signed controller publication + atomic generations:** Replace `controllerFault` on rollback failure with atomic-generation rollback-free staging (a rejected candidate never mutates the live map), while keeping `AuditMode` enforced until enforce-mode qualification finishes.
-3. **Supervised policy host + signed assignments:** Once Phase 2's staging contract is shared, `candidateBackend` already separates metadata observation (`policymeta.Source`) from in-process WASM loading; extend `agentstore` to carry the child-observed metadata contract and run the existing supervised VM suite with `--signed-assignments`.
+All refusal guards remain intact until the corresponding combined VM gate passes:
+
+1. **Signed fleet assignments + atomic generations**
+   - Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract (no second pointer/store transaction).
+   - Required VM acceptance: crash/power-loss before pointer flip (old stays live), after pointer flip before store write (retry resolves same immutable revision; restart loads last durable store), and replay-mark monotonicity across retry.
+2. **Signed controller publication + atomic generations**
+   - Replace `controllerFault` on rollback failure with atomic-generation staging (rejected candidate never mutates the live map), keeping `AuditMode` enforced until enforce-mode qualification finishes.
+   - Required VM acceptance: invalid candidate rejection, stale publication refusal, and fresh receipt quorum across atomic swap + restart.
+3. **Supervised policy host + signed assignments**
+   - Extend `agentstore` to carry the child-observed metadata contract (`policymeta.Source`) separated by `candidateBackend`.
+   - Required VM acceptance: run `supervised-host-outcomes.yml` with `--signed-assignments` in both legacy and atomic map modes.
 
 ### Phase 4: Flip the Linux default
 - Only after Phases 2–3 pass on supported kernels in CI (`lsm-test.yml`, `daemon-outcome-vm.yml`, `supervised-host-outcomes.yml`), make atomic generations the default on Linux hosts where BPF-LSM generation dispatch is available, keeping the legacy path only as an explicit fallback (or retiring it for non-atomic-capable kernels only).

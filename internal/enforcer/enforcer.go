@@ -137,6 +137,10 @@ type Options struct {
 	// SignedAssignment seals/disables legacy telemetry until a signed attribution
 	// contract exists; it cannot authorize a signed deployment's collector.
 	Telemetry *telemetry.Collector
+	// GenerationTelemetry is an optional bounded per-generation collector for
+	// atomic generations (at most two live slots: active and retiring). It
+	// cannot be combined with legacy Telemetry or signed activation modes.
+	GenerationTelemetry *telemetry.GenerationCollector
 
 	// Streaming pipeline configuration
 	StreamSinks []streaming.Sink
@@ -208,11 +212,12 @@ type Enforcer struct {
 	intelligence *intelligence
 	// driftCollector is non-nil when --drift is set (local host observations;
 	// fleet submission requires real workload identity, not a policy hash).
-	driftCollector *drift.FingerprintCollector
-	telemetry      *telemetry.Collector
-	netFilter      *NetFilter
-	sandbox        *SandboxManager
-	escape         *escape.Detector
+	driftCollector      *drift.FingerprintCollector
+	telemetry           *telemetry.Collector
+	generationTelemetry *telemetry.GenerationCollector
+	netFilter           *NetFilter
+	sandbox             *SandboxManager
+	escape              *escape.Detector
 	// containerStarts dates the container of an event's cgroup for
 	// policies that read container age (nil: always unknown).
 	containerStarts containerStarter
@@ -539,41 +544,42 @@ func newEnforcer(ctx context.Context, policyPath string, opts *Options, signed *
 	ctx, cancel := context.WithCancel(ctx)
 
 	e := &Enforcer{
-		platform:          plat,
-		wasmRuntime:       backend.runtime,
-		evaluator:         evaluator,
-		pool:              backend.pool,
-		backend:           backend,
-		supervisor:        supervisor,
-		signedAssignment:  opts.ExpectedAssignment != nil,
-		kernelEnforce:     kernelBlocking,
-		requireLSM:        opts.RequireLSM,
-		lsmEnforce:        opts.LSMEnforce,
-		cache:             decisionCache,
-		actionHandler:     actionHandler,
-		logger:            logger,
-		metricsServer:     metricsServer,
-		policyMap:         policyMapSyncer,
-		pipeline:          pipeline,
-		lineageTracker:    tracker,
-		intelligence:      intel,
-		driftCollector:    driftCollector,
-		telemetry:         opts.Telemetry,
-		netFilter:         netFilter,
-		sandbox:           sandboxMgr,
-		escape:            escapeDetector,
-		containerStarts:   cgroups,
-		policyPath:        policyPath,
-		verifyKey:         append(ed25519.PublicKey(nil), opts.PolicyVerifyKey...),
-		policyID:          pid,
-		evalTimeout:       opts.EvalTimeout,
-		wasmPoolSize:      opts.WASMPoolSize,
-		auditMode:         opts.AuditMode,
-		learningMode:      opts.LearningMode,
-		defaultDeny:       opts.DefaultDeny,
-		onIncompleteInput: onIncompleteInput,
-		ctx:               ctx,
-		cancel:            cancel,
+		platform:            plat,
+		wasmRuntime:         backend.runtime,
+		evaluator:           evaluator,
+		pool:                backend.pool,
+		backend:             backend,
+		supervisor:          supervisor,
+		signedAssignment:    opts.ExpectedAssignment != nil,
+		kernelEnforce:       kernelBlocking,
+		requireLSM:          opts.RequireLSM,
+		lsmEnforce:          opts.LSMEnforce,
+		cache:               decisionCache,
+		actionHandler:       actionHandler,
+		logger:              logger,
+		metricsServer:       metricsServer,
+		policyMap:           policyMapSyncer,
+		pipeline:            pipeline,
+		lineageTracker:      tracker,
+		intelligence:        intel,
+		driftCollector:      driftCollector,
+		telemetry:           opts.Telemetry,
+		generationTelemetry: opts.GenerationTelemetry,
+		netFilter:           netFilter,
+		sandbox:             sandboxMgr,
+		escape:              escapeDetector,
+		containerStarts:     cgroups,
+		policyPath:          policyPath,
+		verifyKey:           append(ed25519.PublicKey(nil), opts.PolicyVerifyKey...),
+		policyID:            pid,
+		evalTimeout:         opts.EvalTimeout,
+		wasmPoolSize:        opts.WASMPoolSize,
+		auditMode:           opts.AuditMode,
+		learningMode:        opts.LearningMode,
+		defaultDeny:         opts.DefaultDeny,
+		onIncompleteInput:   onIncompleteInput,
+		ctx:                 ctx,
+		cancel:              cancel,
 	}
 	backend = nil // e now owns the complete backend lifetime
 	e.controllerMode = signed != nil
@@ -955,7 +961,7 @@ func (e *Enforcer) handleEvent(event *api.Event) {
 
 	// Enforce the decision
 	_ = e.actionHandler.Enforce(e.ctx, event, result)
-	e.recordTelemetryDecision(result, err)
+	e.recordEventTelemetry(event, result, err)
 
 	// Log the event
 	e.logger.LogEvent(event, result)

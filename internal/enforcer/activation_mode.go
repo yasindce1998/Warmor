@@ -45,16 +45,19 @@ type activationMode struct {
 }
 
 var (
-	errSignedControllerAuditOnly           = errors.New("signed controller activation currently supports only node-wide in-process audit mode")
-	errSignedAssignmentBothFields          = errors.New("specify only SignedAssignment or ExpectedAssignment, not both")
-	errSignedDaemonSupervisedUnsupported   = errors.New("signed daemon mode with supervised backend is unsupported until its sole-store commit model is tested")
-	errSignedAssignmentGenerationsStartup  = errors.New("signed assignments with atomic generations are unsupported until one separately reviewed commit/recovery model is validated")
-	errSignedAssignmentGenerationsActivate = errors.New("signed assignments with atomic generations are unsupported until one separately reviewed activation/commit-recovery integration is validated")
-	errAtomicGenerationsPlatform           = errors.New("atomic generations require Linux --require-lsm without --no-lsm")
-	errAtomicGenerationsYAML               = errors.New("atomic generations require a compiled WASM startup policy")
-	errWASMPoolSizeSupervised              = errors.New("WASMPoolSize cannot be combined with supervised backend")
-	errSupervisedBackendRequiresSignedWASM = errors.New("supervised backend requires a verification key and compiled signed WASM")
-	errSignedAssignmentRequiresVerifyKey   = errors.New("signed assignment mode requires an artifact verification key")
+	errSignedControllerAuditOnly              = errors.New("signed controller activation currently supports only node-wide in-process audit mode")
+	errSignedAssignmentBothFields             = errors.New("specify only SignedAssignment or ExpectedAssignment, not both")
+	errSignedDaemonSupervisedUnsupported      = errors.New("signed daemon mode with supervised backend is unsupported until its sole-store commit model is tested")
+	errSignedAssignmentGenerationsStartup     = errors.New("signed assignments with atomic generations are unsupported until one separately reviewed commit/recovery model is validated")
+	errSignedAssignmentGenerationsActivate    = errors.New("signed assignments with atomic generations are unsupported until one separately reviewed activation/commit-recovery integration is validated")
+	errAtomicGenerationsPlatform              = errors.New("atomic generations require Linux --require-lsm without --no-lsm")
+	errAtomicGenerationsYAML                  = errors.New("atomic generations require a compiled WASM startup policy")
+	errWASMPoolSizeSupervised                 = errors.New("WASMPoolSize cannot be combined with supervised backend")
+	errSupervisedBackendRequiresSignedWASM    = errors.New("supervised backend requires a verification key and compiled signed WASM")
+	errSignedAssignmentRequiresVerifyKey      = errors.New("signed assignment mode requires an artifact verification key")
+	errBothTelemetryCollectors                = errors.New("specify only Telemetry or GenerationTelemetry, not both")
+	errGenerationTelemetryRequiresGenerations = errors.New("GenerationTelemetry requires atomic generations")
+	errGenerationTelemetrySignedUnsupported   = errors.New("signed activation mode refuses generation telemetry")
 )
 
 // resolveActivationMode copies and normalizes opts, validates the combination
@@ -74,10 +77,16 @@ func resolveActivationMode(policyPath string, opts *Options, signed *controllerA
 		mapMode:   mapLegacy,
 	}
 
+	if effective.Telemetry != nil && effective.GenerationTelemetry != nil {
+		effective.Telemetry.Seal()
+		effective.GenerationTelemetry.Seal()
+		return Options{}, activationMode{}, errBothTelemetryCollectors
+	}
+
 	if signed != nil {
 		if !effective.AuditMode || effective.AtomicGenerations || effective.SupervisedBackend != nil ||
 			effective.PolicyVerifyKey != nil || effective.SignedAssignment != nil || effective.ExpectedAssignment != nil ||
-			effective.DefaultDeny || effective.Telemetry != nil || effective.LearningMode {
+			effective.DefaultDeny || effective.Telemetry != nil || effective.GenerationTelemetry != nil || effective.LearningMode {
 			return Options{}, activationMode{}, errSignedControllerAuditOnly
 		}
 		mode.authority = authoritySignedController
@@ -121,6 +130,9 @@ func resolveActivationMode(policyPath string, opts *Options, signed *controllerA
 		if wasm.IsYAMLPolicy(policyPath) {
 			return Options{}, activationMode{}, errAtomicGenerationsYAML
 		}
+	} else if effective.GenerationTelemetry != nil {
+		effective.GenerationTelemetry.Seal()
+		return Options{}, activationMode{}, errGenerationTelemetryRequiresGenerations
 	}
 
 	if effective.WASMPoolSize < 0 {
@@ -137,6 +149,10 @@ func resolveActivationMode(policyPath string, opts *Options, signed *controllerA
 	}
 
 	if mode.authority == authoritySignedAssignment {
+		if effective.GenerationTelemetry != nil {
+			effective.GenerationTelemetry.Seal()
+			return Options{}, activationMode{}, errGenerationTelemetrySignedUnsupported
+		}
 		if len(effective.PolicyVerifyKey) != ed25519.PublicKeySize {
 			return Options{}, activationMode{}, errSignedAssignmentRequiresVerifyKey
 		}

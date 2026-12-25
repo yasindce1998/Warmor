@@ -70,7 +70,7 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 			}
 			return errGenerationTelemetryUnsupported
 		}
-		return e.activateGeneration(path, durableCommit)
+		return e.activateGeneration(path, durableCommit, nil)
 	}
 	e.logger.LogInfo(fmt.Sprintf("Reloading policy from: %s", path))
 
