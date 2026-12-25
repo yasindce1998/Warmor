@@ -233,3 +233,54 @@ func (r *stagedPolicyRevision) discard() {
 	}
 	_ = os.RemoveAll(r.dir)
 }
+
+// prunePolicyRevisions removes superseded revision-* directories under root
+// while preserving current, previous, and any caller-supplied keep basenames
+// (for example, an in-flight or pending activation). Unreadable pointers fail
+// closed without deleting anything. Callers must serialize pruning with their
+// staging/publication owner; commit() does not invoke this automatically.
+func prunePolicyRevisions(root string, keep ...string) (int, error) {
+	if err := checkPolicyRevisionSupport(); err != nil {
+		return 0, err
+	}
+	protected := make(map[string]struct{}, 2+len(keep))
+	for _, k := range keep {
+		if k != "" {
+			protected[filepath.Base(k)] = struct{}{}
+		}
+	}
+	for _, pointer := range []string{"current", "previous"} {
+		target, err := os.Readlink(filepath.Join(root, pointer))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("read %s pointer: %w", pointer, err)
+		}
+		protected[filepath.Base(target)] = struct{}{}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || len(name) <= len("revision-") || name[:len("revision-")] != "revision-" {
+			continue
+		}
+		if _, ok := protected[name]; ok {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, fmt.Errorf("remove superseded revision %s: %w", name, err)
+		}
+		removed++
+	}
+	if removed > 0 {
+		if err := syncPolicyDir(root); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
