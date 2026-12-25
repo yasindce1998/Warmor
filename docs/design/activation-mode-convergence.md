@@ -37,8 +37,8 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 - Standardize on the atomic-generation lifecycle (`prepare -> activate -> durableCommit -> drain -> acknowledgeDrain`, with `ErrActivationPending` reporting `ActivationUncertain() == true`).
 - [`internal/enforcer/generation_recovery_test.go`](../../internal/enforcer/generation_recovery_test.go) now verifies lifecycle ordering, path-change refusal while pending, tampered-bytes refusal before commit, and `durableCommit` idempotency (not re-invoked after drain failure once it succeeds).
 - Remaining gates before Phase 3:
-  - Prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry.
-  - Design and review per-generation `telemetry.Snapshot` attribution (legacy `telemetry.Collector` remains intentionally rejected on atomic generations via `errGenerationTelemetryUnsupported`).
+  - Wire [`prunePolicyRevisions`](../../cmd/warmor-daemon/policyrevision.go) into the daemon's serialized publication owner after durable barriers, and prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry.
+  - Review and wire [`telemetry.GenerationCollector`](../../internal/telemetry/generation.go) (bounded `<= 2` overlapping generation slots with a single monotonic session-wide sequence) into `internal/enforcer` with combined VM evidence; legacy `telemetry.Collector` remains intentionally rejected via `errGenerationTelemetryUnsupported`.
 
 ### Phase 3: Enable atomic generations for signed modes (one at a time)
 1. **Signed fleet assignments + atomic generations:** Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract. Add restart/recovery tests covering crash before and after the pointer flip.

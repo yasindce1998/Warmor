@@ -118,7 +118,10 @@ On a long-lived node this directory grows without bound. Bounded disk GC would
 require an ownership/lock model shared with the daemon's publication path
 (refcounting `current`/`previous`/pending dirs and sweeping the rest after a
 durable barrier), which cannot be done safely inside the enforcer's
-`activationMu`/dispatch locks. It is left as an explicit open gap.
+`activationMu`/dispatch locks. An explicit, fail-closed helper
+(`prunePolicyRevisions` in `cmd/warmor-daemon/policyrevision.go`) now exists
+for serialized callers; wiring it into the publication owner remains an open
+gap.
 
 ## 3. Configuration outside the generation transaction
 
