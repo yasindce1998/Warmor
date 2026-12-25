@@ -240,6 +240,9 @@ func (r *stagedPolicyRevision) discard() {
 // closed without deleting anything. Callers must serialize pruning with their
 // staging/publication owner; commit() does not invoke this automatically.
 func prunePolicyRevisions(root string, keep ...string) (int, error) {
+	if err := checkPolicyRevisionSupport(); err != nil {
+		return 0, err
+	}
 	protected := make(map[string]struct{}, 2+len(keep))
 	for _, k := range keep {
 		if k != "" {
