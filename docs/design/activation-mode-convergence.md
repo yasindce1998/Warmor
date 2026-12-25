@@ -33,10 +33,12 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 - [`internal/enforcer/activation_mode.go`](../../internal/enforcer/activation_mode.go) introduces `policyAuthority`, `executionBackend`, `mapActivation`, `activationMode`, and `resolveActivationMode` so startup validation in `newEnforcer` enforces one compatibility matrix instead of inline checks, with shared error values reused by `reload.go` and `signed_assignment.go`.
 - External CLI flags and existing rejection error strings remain unchanged. CLI-level preflight checks in `cmd/warmor-daemon` remain separate because they surface flag-specific remediation messages.
 
-### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`)
-- Standardize on the atomic-generation lifecycle (`ErrActivationPending` with idempotent retry of the *same* immutable revision) rather than trying to support two opposite commit orders forever.
-- Document and test crash/restart recovery for `ErrActivationPending`: specifically, what happens when the kernel pointer has flipped but the durable store write failed and the daemon restarts before retry.
-- Verify how `telemetry.Snapshot` attaches per-generation rather than sealing the single legacy collector (required for canary analysis under atomic generations).
+### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`) *(contract tested; crash recovery & per-generation telemetry open)*
+- Standardize on the atomic-generation lifecycle (`prepare -> activate -> durableCommit -> drain -> acknowledgeDrain`, with `ErrActivationPending` reporting `ActivationUncertain() == true`).
+- [`internal/enforcer/generation_recovery_test.go`](../../internal/enforcer/generation_recovery_test.go) now verifies lifecycle ordering, path-change refusal while pending, tampered-bytes refusal before commit, and `durableCommit` idempotency (not re-invoked after drain failure once it succeeds).
+- Remaining gates before Phase 3:
+  - Prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry.
+  - Design and review per-generation `telemetry.Snapshot` attribution (legacy `telemetry.Collector` remains intentionally rejected on atomic generations via `errGenerationTelemetryUnsupported`).
 
 ### Phase 3: Enable atomic generations for signed modes (one at a time)
 1. **Signed fleet assignments + atomic generations:** Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract. Add restart/recovery tests covering crash before and after the pointer flip.

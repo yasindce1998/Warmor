@@ -136,3 +136,14 @@ WARMOR_REQUIRE_IMA=1 vimto -kernel /tmp/kernel-6.1/vmlinuz -- \
   longer/unknown inputs cannot populate the dynamic fast path. This is not
   inode/content or mount-namespace identity. See the [identity contract and
   limitations](design/kernel-default-deny.md#exact-identity-contract-and-limitations).
+- **`mainline-selftests` (`vmlinux.extra` BTF) with `cilium/ebpf v0.22.0`:**
+  On kernels ≥ 7.4 built with `CONFIG_DEBUG_INFO_BTF_INLINE=y|m`, `cilium/ebpf
+  v0.22.0` (the latest tagged release as of 2026-12-25) fails CO-RE relocation
+  with `load BTF for kmod vmlinux.extra: invalid module name "vmlinux.extra"`.
+  Upstream tracks this in
+  [cilium/ebpf#2152](https://github.com/cilium/ebpf/issues/2152) and
+  [cilium/ebpf#2173](https://github.com/cilium/ebpf/pull/2173); commit
+  `f09cbc1` (*"btf: Do not treat BTF inline modules as separate"*, 2026-12-21)
+  has landed on `cilium/ebpf` `main`. Upgrade `github.com/cilium/ebpf` in
+  `go.mod` once a release containing that fix is tagged; `mainline-selftests`
+  remains advisory (`continue-on-error`) in the meantime.
