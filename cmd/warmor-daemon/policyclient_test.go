@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,4 +206,56 @@ func TestPolicyClientWithMTLS(t *testing.T) {
 	if err := noCert.Register(context.Background()); err == nil {
 		t.Error("expected registration without a client certificate to fail")
 	}
+}
+
+func TestRunPolicyClient_ReregistersOnUnregisteredAgent(t *testing.T) {
+	var registers, heartbeats atomic.Int32
+	reregistered := make(chan struct{}, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/register":
+			if registers.Add(1) == 2 {
+				select {
+				case reregistered <- struct{}{}:
+				default:
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"agent-rereg","status":"active"}`))
+		case "/api/v1/heartbeat":
+			if heartbeats.Add(1) == 1 {
+				http.Error(w, "agent not registered", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case "/api/v1/policy":
+			w.Header().Set(policyserver.RevisionIdentityHeader, "1")
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	c, err := newPolicyClient(policyClientConfig{
+		ServerURL: ts.URL, AgentID: "agent-rereg", Labels: map[string]string{"env": "prod"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runPolicyClient(ctx, c, 15*time.Millisecond)
+	}()
+
+	select {
+	case <-reregistered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("daemon did not re-register after unregistered heartbeat (registers=%d heartbeats=%d)", registers.Load(), heartbeats.Load())
+	}
+	cancel()
+	<-done
 }

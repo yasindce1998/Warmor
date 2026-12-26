@@ -43,6 +43,9 @@ func (c *Client) pollSigned(ctx context.Context) error {
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK {
+		if isAgentNotRegistered(resp) {
+			return fmt.Errorf("signed deployment: %w", ErrAgentNotRegistered)
+		}
 		return fmt.Errorf("signed deployment: status %d", resp.StatusCode)
 	}
 	wire, err := io.ReadAll(io.LimitReader(resp.Body, assignment.MaxBundleBytes+1))

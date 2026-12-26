@@ -198,9 +198,12 @@ func configMapsPath(namespace string) string {
 // timer) restarts the cycle with a fresh list, which keeps the loop
 // level-triggered: it converges to the desired state no matter what it
 // missed while down.
+var reconcileTimeout = 30 * time.Second
+
 func (c *Controller) Run(ctx context.Context) error {
 	defer c.operations.stop()
-	backoff := time.Second
+	reconcileBackoff := time.Second
+	watchBackoff := time.Second
 	const maxBackoff = time.Minute
 	for {
 		rv, err := c.Reconcile(ctx)
@@ -208,19 +211,30 @@ func (c *Controller) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Printf("❌ Reconcile failed: %v (retrying in %v)", err, backoff)
+			log.Printf("❌ Reconcile failed: %v (retrying in %v)", err, reconcileBackoff)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(backoff):
+			case <-time.After(reconcileBackoff):
 			}
-			backoff = min(backoff*2, maxBackoff)
+			reconcileBackoff = min(reconcileBackoff*2, maxBackoff)
 			continue
 		}
-		backoff = time.Second
+		reconcileBackoff = time.Second
 
-		if err := c.watchUntilEvent(ctx, rv); err != nil && ctx.Err() == nil {
-			log.Printf("⚠️  Watch ended: %v", err)
+		if err := c.watchUntilEvent(ctx, rv); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("⚠️  Watch ended: %v (backing off %v)", err, watchBackoff)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(watchBackoff):
+			}
+			watchBackoff = min(watchBackoff*2, maxBackoff)
+		} else {
+			watchBackoff = time.Second
 		}
 	}
 }
@@ -274,12 +288,16 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 		finished := c.now()
 		c.operations.record(finished, finished.Sub(started), reconcileErr)
 	}()
+	// Bound CRUD requests (including full response-body reads) independently
+	// of the process lifetime and longer-lived watch stream.
+	reqCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
 	// Capture the ConfigMap precondition before listing desired policies. A
 	// concurrent publication after this read must invalidate our write, even
 	// if it happened before a slow policy list or compile finished.
-	existing, publicationErr := c.readConfigMap(ctx)
+	existing, publicationErr := c.readConfigMap(reqCtx)
 	var list WarmorPolicyList
-	if err := c.kube.Get(ctx, c.policiesPath(), &list); err != nil {
+	if err := c.kube.Get(reqCtx, c.policiesPath(), &list); err != nil {
 		return "", fmt.Errorf("list WarmorPolicies: %w", err)
 	}
 
@@ -305,16 +323,16 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 	// both source snapshots and compiled bytes. Status is never the journal.
 	err := publicationErr
 	if err == nil {
-		err = c.reconcilePublication(ctx, items, statuses, existing)
+		err = c.reconcilePublication(reqCtx, items, statuses, existing)
 	} else {
 		c.publicationFailure(items, statuses, "PublicationFailed", err)
 	}
 	var statusErr error
 	if err == nil && c.receipts != nil {
-		c.aggregateReceipts(ctx, items, statuses)
+		c.aggregateReceipts(reqCtx, items, statuses)
 	}
 	for _, cr := range items {
-		if updateErr := c.updateStatus(ctx, cr, statuses[sourceKey(cr)]); updateErr != nil {
+		if updateErr := c.updateStatus(reqCtx, cr, statuses[sourceKey(cr)]); updateErr != nil {
 			statusErr = errors.Join(statusErr, fmt.Errorf("update status %s/%s: %w", cr.Metadata.Namespace, cr.Metadata.Name, updateErr))
 		}
 	}

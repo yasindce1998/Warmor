@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -21,6 +22,7 @@ func LoadKubeconfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read kubeconfig: %w", err)
 	}
+	baseDir := filepath.Dir(path)
 	var kc kubeconfig
 	if err := yaml.Unmarshal(data, &kc); err != nil {
 		return nil, fmt.Errorf("parse kubeconfig: %w", err)
@@ -62,7 +64,7 @@ func LoadKubeconfig(path string) (*Config, error) {
 	user := users[ctx.User]
 
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	caPEM, err := inlineOrFile(cluster.CertificateAuthorityData, cluster.CertificateAuthority)
+	caPEM, err := inlineOrFile(baseDir, cluster.CertificateAuthorityData, cluster.CertificateAuthority)
 	if err != nil {
 		return nil, fmt.Errorf("kubeconfig: cluster %q ca: %w", ctx.Cluster, err)
 	}
@@ -77,11 +79,11 @@ func LoadKubeconfig(path string) (*Config, error) {
 		tlsCfg.InsecureSkipVerify = true
 	}
 
-	certPEM, err := inlineOrFile(user.ClientCertificateData, user.ClientCertificate)
+	certPEM, err := inlineOrFile(baseDir, user.ClientCertificateData, user.ClientCertificate)
 	if err != nil {
 		return nil, fmt.Errorf("kubeconfig: user %q certificate: %w", ctx.User, err)
 	}
-	keyPEM, err := inlineOrFile(user.ClientKeyData, user.ClientKey)
+	keyPEM, err := inlineOrFile(baseDir, user.ClientKeyData, user.ClientKey)
 	if err != nil {
 		return nil, fmt.Errorf("kubeconfig: user %q key: %w", ctx.User, err)
 	}
@@ -104,13 +106,16 @@ func LoadKubeconfig(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// inlineOrFile returns base64-deoded inline data when set, else the file's
-// contents, else nil. File paths are rejected when they are empty.
-func inlineOrFile(inline, file string) ([]byte, error) {
+// inlineOrFile returns base64-decoded inline data when set, else the file's
+// contents (resolving relative paths against baseDir), else nil.
+func inlineOrFile(baseDir, inline, file string) ([]byte, error) {
 	if inline != "" {
 		return base64.StdEncoding.DecodeString(inline)
 	}
 	if file != "" {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(baseDir, file)
+		}
 		return os.ReadFile(file)
 	}
 	return nil, nil

@@ -137,20 +137,77 @@ func identifiedDriftFingerprint(source func() *drift.BehaviorFingerprint) func()
 // is cancelled.
 func runPolicyClient(ctx context.Context, c *policyserver.Client, interval time.Duration) {
 	for {
-		err := c.Register(ctx)
-		if err == nil {
-			break
+		for {
+			err := c.Register(ctx)
+			if err == nil {
+				break
+			}
+			log.Printf("❌ Policy server: %v (retrying in %v)", err, interval)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interval):
+			}
 		}
-		log.Printf("❌ Policy server: %v (retrying in %v)", err, interval)
+		log.Println("✓ Registered with policy server")
+		if !runRegisteredPolicySession(ctx, c, interval) {
+			return
+		}
+		log.Printf("⚠️  Policy server reported agent unregistered; re-registering in %v", interval)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(interval):
 		}
 	}
-	log.Println("✓ Registered with policy server")
-	go c.HeartbeatLoop(ctx, interval)
-	c.PollLoop(ctx, interval)
+}
+
+func runRegisteredPolicySession(ctx context.Context, c *policyserver.Client, interval time.Duration) bool {
+	sessCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hbDone := make(chan struct{})
+	reregister := make(chan struct{}, 1)
+	trigger := func() {
+		select {
+		case reregister <- struct{}{}:
+		default:
+		}
+		cancel()
+	}
+	go func() {
+		defer close(hbDone)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sessCtx.Done():
+				return
+			case <-ticker.C:
+				if err := c.SendHeartbeat(sessCtx); errors.Is(err, policyserver.ErrAgentNotRegistered) {
+					trigger()
+					return
+				}
+			}
+		}
+	}()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sessCtx.Done():
+			<-hbDone
+			select {
+			case <-reregister:
+				return ctx.Err() == nil
+			default:
+				return false
+			}
+		case <-ticker.C:
+			if err := c.Poll(sessCtx); errors.Is(err, policyserver.ErrAgentNotRegistered) {
+				trigger()
+			}
+		}
+	}
 }
 
 // writePolicyFile atomically replaces the policy file at path with data so
