@@ -59,7 +59,13 @@ previously registered under arbitrary IDs must be replaced before upgrading.
 The starter certificate produced by the TUI has CommonName `warmor-agent`; it
 identifies only that agent ID, not an entire fleet. Admin JWTs retain administrative
 cross-agent access. An agent can download only its currently assigned revision.
-Registration labels are still agent-reported, not attested workload identity.
+Registration labels sent by an agent are stored in `reported_labels` for
+visibility only and never authorize policy selection, WASM download, or canary
+telemetry cohorts. Assign operator-authoritative `labels` via the admin API:
+`PUT /api/v1/admin/agents/{id}/labels` with body `{"labels":{"env":"prod"}}`
+(requires an admin JWT). Existing deployments using labeled policy selectors
+must set authoritative agent labels via this endpoint when upgrading; policies
+with an empty selector `{}` still match unlabeled agents.
 When both an Authorization header and a client certificate are supplied, the
 bearer token determines API identity/role; an invalid token is not bypassed by
 falling back to the certificate.

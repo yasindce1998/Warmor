@@ -109,13 +109,14 @@ func (c *apiClient) get(path string, out any) error {
 }
 
 type agentInfo struct {
-	ID            string            `json:"id"`
-	Hostname      string            `json:"hostname"`
-	Labels        map[string]string `json:"labels"`
-	Status        string            `json:"status"`
-	PolicyVersion int64             `json:"policy_version"`
-	LastHeartbeat time.Time         `json:"last_heartbeat"`
-	RegisteredAt  time.Time         `json:"registered_at"`
+	ID             string            `json:"id"`
+	Hostname       string            `json:"hostname"`
+	Labels         map[string]string `json:"labels"`
+	ReportedLabels map[string]string `json:"reported_labels,omitempty"`
+	Status         string            `json:"status"`
+	PolicyVersion  int64             `json:"policy_version"`
+	LastHeartbeat  time.Time         `json:"last_heartbeat"`
+	RegisteredAt   time.Time         `json:"registered_at"`
 }
 
 type policyInfo struct {

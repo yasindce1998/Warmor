@@ -55,6 +55,9 @@ func TestDurableStoreRestartPreservesRevisionsCohortsAndAudit(t *testing.T) {
 	if _, err := s.RegisterAgentChecked(&RegisterRequest{ID: "node", Labels: labels}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.SetAgentLabels("node", labels); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Heartbeat("node", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -409,14 +412,19 @@ func TestStoreImmutabilityAndDeterministicPriorityTies(t *testing.T) {
 	}
 	labels := map[string]string{"x": "1"}
 	a := s.RegisterAgent(&RegisterRequest{ID: "node", Labels: labels})
+	if _, err := s.SetAgentLabels("node", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 	labels["x"] = "changed"
-	a.Labels["x"] = "changed"
+	a.ReportedLabels["x"] = "changed"
 	a, _ = s.GetAgent("node")
-	a.Labels["x"] = "changed"
+	a.Labels["env"] = "changed"
+	a.ReportedLabels["x"] = "changed"
 	agents := s.ListAgents()
-	agents[0].Labels["x"] = "changed"
+	agents[0].Labels["env"] = "changed"
+	agents[0].ReportedLabels["x"] = "changed"
 	a, _ = s.GetAgent("node")
-	if a.Labels["x"] != "1" {
+	if a.Labels["env"] != "prod" || a.ReportedLabels["x"] != "1" {
 		t.Fatal("agent labels escaped")
 	}
 }

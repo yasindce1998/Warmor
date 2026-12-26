@@ -124,6 +124,9 @@ func TestTelemetryHTTPAuthenticatedAcknowledgementAndHistoricalCohorts(t *testin
 		if err := client.Register(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := fleet.SetAgentLabels(id, map[string]string{"tier": "web"}); err != nil {
+			t.Fatal(err)
+		}
 		if err := client.AuthorizeTelemetry(context.Background()); err != nil {
 			t.Fatal(err)
 		}

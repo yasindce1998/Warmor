@@ -172,6 +172,19 @@ func TestServer_StateFileSurvivesRestart(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("registration status: %d", resp.StatusCode)
 		}
+		req, err := http.NewRequest(http.MethodPut, "http://"+addr+"/api/v1/admin/agents/persisted-node/labels", strings.NewReader(`{"labels":{"role":"edge"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("set labels status: %d", resp.StatusCode)
+		}
 	}, "-insecure", "-state-file", path)
 	assertContains(t, "logs", logs, "durable policy state")
 	runServer(t, func(addr string) {
@@ -181,13 +194,14 @@ func TestServer_StateFileSurvivesRestart(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		var agents []struct {
-			ID     string            `json:"id"`
-			Labels map[string]string `json:"labels"`
+			ID             string            `json:"id"`
+			Labels         map[string]string `json:"labels"`
+			ReportedLabels map[string]string `json:"reported_labels"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&agents); err != nil {
 			t.Fatal(err)
 		}
-		if len(agents) != 1 || agents[0].ID != "persisted-node" || agents[0].Labels["env"] != "prod" {
+		if len(agents) != 1 || agents[0].ID != "persisted-node" || agents[0].Labels["role"] != "edge" || agents[0].Labels["env"] != "" || agents[0].ReportedLabels["env"] != "prod" {
 			t.Fatalf("state not restored: %+v", agents)
 		}
 	}, "-insecure", "-state-file", path)

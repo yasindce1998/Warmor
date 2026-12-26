@@ -141,15 +141,18 @@ func TestSelectorMatches(t *testing.T) {
 func TestStoreAgents(t *testing.T) {
 	s := NewStore()
 	a := s.RegisterAgent(&RegisterRequest{ID: "a1", Hostname: "h1", Labels: map[string]string{"x": "1"}})
-	if a.Status != AgentStatusActive || a.Hostname != "h1" {
+	if a.Status != AgentStatusActive || a.Hostname != "h1" || a.ReportedLabels["x"] != "1" || len(a.Labels) != 0 {
 		t.Errorf("unexpected agent: %+v", a)
 	}
+	if _, err := s.SetAgentLabels("a1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
-	// Re-register updates in place.
+	// Re-register updates hostname and reported labels while preserving authoritative labels.
 	s.RegisterAgent(&RegisterRequest{ID: "a1", Hostname: "h2"})
 	got, _ := s.GetAgent("a1")
-	if got.Hostname != "h2" || got.Labels != nil {
-		t.Errorf("re-register did not update fields: %+v", got)
+	if got.Hostname != "h2" || got.ReportedLabels != nil || got.Labels["env"] != "prod" {
+		t.Errorf("re-register did not preserve authoritative labels: %+v", got)
 	}
 
 	if err := s.Heartbeat("a1", 42); err != nil {

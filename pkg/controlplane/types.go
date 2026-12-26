@@ -46,9 +46,15 @@ type Policy struct {
 
 // Agent represents a registered warmor agent with its labels and status.
 type Agent struct {
-	ID                 string            `json:"id"`
-	Hostname           string            `json:"hostname"`
-	Labels             map[string]string `json:"labels"`
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	// Labels are operator-authoritative labels managed via the admin API and
+	// used for legacy policy selection, download authorization, and telemetry
+	// cohorts. Agent registration never creates or overwrites Labels.
+	Labels map[string]string `json:"labels"`
+	// ReportedLabels records the labels self-reported by the agent during
+	// registration for visibility only. They never authorize policy selection.
+	ReportedLabels     map[string]string `json:"reported_labels,omitempty"`
 	PolicyVersion      int64             `json:"policy_version"`
 	PolicyID           string            `json:"policy_id,omitempty"`
 	PolicyHash         string            `json:"policy_hash,omitempty"`

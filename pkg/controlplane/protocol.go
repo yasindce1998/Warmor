@@ -34,6 +34,7 @@ const (
 	RouteAdminPolicyPrefix  = APIPrefix + "/admin/policies/"
 	RouteAdminDeployments   = APIPrefix + "/admin/deployments"
 	RouteAdminAgents        = APIPrefix + "/admin/agents"
+	RouteAdminAgentPrefix   = APIPrefix + "/admin/agents/"
 	RouteAdminRollouts      = APIPrefix + "/admin/rollouts"
 	RouteAdminRolloutPrefix = APIPrefix + "/admin/rollouts/"
 	RouteAdminDrift         = APIPrefix + "/admin/drift"
