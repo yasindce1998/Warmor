@@ -5,6 +5,7 @@ package policymeta
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"unicode/utf8"
@@ -91,6 +92,33 @@ type Domain struct {
 func ValidDigest(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 32 && hex.EncodeToString(b) == s
+}
+
+// MaxTrustedDeclarationDigests bounds the number of pinned module digests
+// accepted in trusted declaration allowlists.
+const MaxTrustedDeclarationDigests = 256
+
+// ValidateTrustedDigests checks that digests contains unique canonical
+// lowercase 64-hex SHA-256 values within MaxTrustedDeclarationDigests.
+// When allowEmpty is false, at least one digest is required.
+func ValidateTrustedDigests(digests []string, allowEmpty bool) error {
+	if !allowEmpty && len(digests) == 0 {
+		return errors.New("trusted declaration digest pins required")
+	}
+	if len(digests) > MaxTrustedDeclarationDigests {
+		return fmt.Errorf("too many trusted declaration digests (maximum %d)", MaxTrustedDeclarationDigests)
+	}
+	seen := make(map[string]struct{}, len(digests))
+	for _, digest := range digests {
+		if !ValidDigest(digest) {
+			return errors.New("invalid trusted declaration digest")
+		}
+		if _, dup := seen[digest]; dup {
+			return errors.New("duplicate trusted declaration digest")
+		}
+		seen[digest] = struct{}{}
+	}
+	return nil
 }
 func ValidFields(mask uint32) bool {
 	return mask == FieldsUnknown || mask & ^uint32(KnownFields) == 0

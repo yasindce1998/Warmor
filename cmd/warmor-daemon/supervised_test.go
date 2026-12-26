@@ -69,3 +69,29 @@ func TestSupervisedLoadDeadlineBounds(t *testing.T) {
 		t.Fatal("load configuration implicitly enabled backend")
 	}
 }
+
+func TestCheckSignedDeclarationPins(t *testing.T) {
+	a := strings.Repeat("a", 64)
+	b := strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name           string
+		assign, host   []string
+		expectAccepted bool
+	}{
+		{"matching order", []string{a, b}, []string{a, b}, true},
+		{"matching reordered", []string{b, a}, []string{a, b}, true},
+		{"empty assignment", nil, []string{a}, false},
+		{"empty host", []string{a}, nil, false},
+		{"mismatch", []string{a}, []string{b}, false},
+		{"extra host pin", []string{a}, []string{a, b}, false},
+		{"duplicate", []string{a, a}, []string{a}, false},
+		{"invalid hex", []string{"not-a-digest"}, []string{"not-a-digest"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkSignedDeclarationPins(tc.assign, tc.host)
+			if (err == nil) != tc.expectAccepted {
+				t.Fatalf("got err=%v, want accepted=%v", err, tc.expectAccepted)
+			}
+		})
+	}
+}

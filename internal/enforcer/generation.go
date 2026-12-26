@@ -264,9 +264,21 @@ func closeEvaluationGeneration(s *evaluationGeneration) {
 	s.backend.close()
 }
 
+type generationCandidateSpec struct {
+	path   string
+	data   []byte
+	sig    []byte
+	check  func(Evaluator) error
+	onSwap func()
+}
+
 // activateGeneration is called with activationMu held. Kernel Activate is the
 // irreversible live commit. A failed disk barrier after it is NOT rollback.
 func (e *Enforcer) activateGeneration(path string, commit func() error, genTelemetry *telemetry.Snapshot) error {
+	return e.activateGenerationCandidate(generationCandidateSpec{path: path}, commit, genTelemetry)
+}
+
+func (e *Enforcer) activateGenerationCandidate(cand generationCandidateSpec, commit func() error, genTelemetry *telemetry.Snapshot) error {
 	g := e.generations
 	if g.abortID != 0 {
 		if err := g.kernel.Abort(g.abortID); err != nil && !errors.Is(err, kernelmap.ErrStaleGeneration) {
@@ -276,36 +288,49 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 	}
 	if g.pending != nil {
 		pendingPath := g.pending.path
-		if pendingPath != "" && path != pendingPath {
+		if pendingPath != "" && cand.path != pendingPath {
 			return fmt.Errorf("%w: retry original immutable revision %s", ErrActivationPending, pendingPath)
 		}
 		if pendingPath != "" {
-			data, _, err := e.generationPolicyBytes(path)
-			if err != nil || sha256.Sum256(data) != g.pending.digest {
-				return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"), err)
+			data := cand.data
+			if data == nil {
+				var err error
+				data, _, err = e.generationPolicyBytes(cand.path)
+				if err != nil {
+					return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"), err)
+				}
 			}
+			if sha256.Sum256(data) != g.pending.digest {
+				return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"))
+			}
+		} else if cand.data != nil && sha256.Sum256(cand.data) != g.pending.digest {
+			return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"))
 		}
 		if err := e.finishGeneration(); err != nil {
 			return err
 		}
-		if pendingPath != "" {
+		if pendingPath != "" || cand.data != nil {
 			return nil
 		}
 	}
 	if g.next == math.MaxUint64 {
 		return errors.New("generation IDs exhausted; restart required")
 	}
-	data, sig, err := e.generationPolicyBytes(path)
-	if err != nil {
-		return err
+	data, sig := cand.data, cand.sig
+	if data == nil {
+		var err error
+		data, sig, err = e.generationPolicyBytes(cand.path)
+		if err != nil {
+			return err
+		}
 	}
-	backend, err := e.candidateBackend(path, data, sig)
+	backend, err := e.candidateBackend(cand.path, data, sig)
 	if err != nil {
 		return err
 	}
 	evaluator := backend.evaluator
 	state := &evaluationGeneration{evaluator: evaluator, backend: backend,
-		cache: cache.NewDecisionCache(10000, 5*time.Minute), policyID: policyID(path)}
+		cache: cache.NewDecisionCache(10000, 5*time.Minute), policyID: policyID(cand.path)}
 	setCacheDependencies(state.cache, evaluator)
 	active := false
 	defer func() {
@@ -313,6 +338,11 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 			closeEvaluationGeneration(state)
 		}
 	}()
+	if cand.check != nil {
+		if err := cand.check(evaluator); err != nil {
+			return err
+		}
+	}
 	spec, err := e.generationSpec(evaluator)
 	if err != nil {
 		return err
@@ -358,6 +388,9 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 	e.evaluator, e.pool, e.wasmRuntime = evaluator, backend.pool, backend.runtime
 	e.backend = backend
 	e.policyID = state.policyID
+	if cand.onSwap != nil {
+		cand.onSwap()
+	}
 	if e.telemetry != nil {
 		e.telemetry.Seal() // generic generation activation never carries legacy attribution
 	}
@@ -365,7 +398,7 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 	g.mu.Unlock()
 	e.decisionMu.Unlock()
 	active = true
-	g.pending = &generationActivation{path: path, commit: commit, old: old, digest: sha256.Sum256(data)}
+	g.pending = &generationActivation{path: cand.path, commit: commit, old: old, digest: sha256.Sum256(data)}
 	if err := generationvm.Checkpoint(e.ctx, "live", state.id, nil); err != nil {
 		return errors.Join(ErrActivationPending, err)
 	}

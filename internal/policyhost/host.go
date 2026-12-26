@@ -71,15 +71,8 @@ func New(c Config) (*Supervisor, error) {
 	if c.InitializationTimeout <= 0 || c.InitializationTimeout > time.Minute || c.LoadTimeout <= 0 || c.LoadTimeout > c.InitializationTimeout || c.EvaluationTimeout <= 0 || c.EvaluationTimeout > 5*time.Second || c.MaxHosts < 1 || c.MaxHosts > 16 {
 		return nil, errors.New("policy-host configuration out of range")
 	}
-	if len(c.TrustedDeclarationDigests) > 256 {
-		return nil, errors.New("too many trusted declaration digests")
-	}
-	seen := map[string]bool{}
-	for _, digest := range c.TrustedDeclarationDigests {
-		if !policymeta.ValidDigest(digest) || seen[digest] {
-			return nil, errors.New("invalid trusted declaration digest")
-		}
-		seen[digest] = true
+	if err := policymeta.ValidateTrustedDigests(c.TrustedDeclarationDigests, true); err != nil {
+		return nil, err
 	}
 	c.TrustedDeclarationDigests = append([]string(nil), c.TrustedDeclarationDigests...)
 	f, err := trustedExecutable(c.Executable, c.ExecutableSHA256)

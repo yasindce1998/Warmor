@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"github.com/yasindce1998/warmor/internal/crypto"
 	"github.com/yasindce1998/warmor/internal/crypto/assignment"
 	"github.com/yasindce1998/warmor/internal/enforcer"
+	"github.com/yasindce1998/warmor/internal/policymeta"
 	"github.com/yasindce1998/warmor/internal/policyserver"
 	"github.com/yasindce1998/warmor/internal/wasm"
 )
@@ -105,16 +105,8 @@ func (m *signedPolicyManager) verification() (assignment.Trust, assignment.Verif
 	if c.MaxLifetimeSeconds <= 0 || c.MaxLifetimeSeconds > 86400 || len(c.Compilers) == 0 || len(c.Compilers) > 64 || len(c.Keys) == 0 || len(c.Keys) > 64 {
 		return nil, assignment.VerifyOptions{}, errors.New("invalid assignment trust limits")
 	}
-	if len(c.TrustedDeclarationDigests) == 0 || len(c.TrustedDeclarationDigests) > 256 {
-		return nil, assignment.VerifyOptions{}, errors.New("signed mode requires independently attested declaration digest pins (maximum 256)")
-	}
-	seen := map[string]bool{}
-	for _, digest := range c.TrustedDeclarationDigests {
-		raw, err := hex.DecodeString(digest)
-		if err != nil || len(raw) != 32 || hex.EncodeToString(raw) != digest || seen[digest] {
-			return nil, assignment.VerifyOptions{}, errors.New("invalid/duplicate declaration digest pin")
-		}
-		seen[digest] = true
+	if err := policymeta.ValidateTrustedDigests(c.TrustedDeclarationDigests, false); err != nil {
+		return nil, assignment.VerifyOptions{}, err
 	}
 	trust := assignment.Trust{}
 	for _, k := range c.Keys {
@@ -279,7 +271,7 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 	if m.pending != nil {
 		p := m.pending
 		err := activate(p.modulePath, p.policy, p.commit)
-		if p.committed && err != nil {
+		if p.committed && err != nil && !errors.Is(err, enforcer.ErrActivationPending) {
 			m.fatal = fmt.Errorf("activation failed after durable assignment commit: %w", err)
 		}
 		if err != nil {
@@ -337,7 +329,7 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 	if isPending {
 		m.pending = attempt
 	}
-	if attempt.committed && err != nil {
+	if attempt.committed && err != nil && !errors.Is(err, enforcer.ErrActivationPending) {
 		m.fatal = fmt.Errorf("activation failed after durable assignment commit: %w", err)
 	}
 	if err == nil && !attempt.committed {

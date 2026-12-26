@@ -61,6 +61,9 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 		return publication.ErrIndeterminate
 	}
 	if e.generations != nil {
+		if signed != nil {
+			return errSignedControllerAuditOnly
+		}
 		if expected != nil || e.signedAssignment {
 			return errSignedAssignmentGenerationsActivate
 		}
