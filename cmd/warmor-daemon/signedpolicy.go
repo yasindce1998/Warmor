@@ -51,6 +51,16 @@ type clockHealth struct {
 	ValidUntil int64 `json:"valid_until"`
 }
 
+type pendingSignedRevision struct {
+	id         string
+	dir        string
+	modulePath string
+	policy     assignment.Policy
+	commit     func() error
+	committed  bool
+	uncertain  bool
+}
+
 type signedPolicyManager struct {
 	mu                          sync.Mutex
 	root, configPath, clockPath string
@@ -60,6 +70,7 @@ type signedPolicyManager struct {
 	now                         func() time.Time
 	syncDir                     func(string) error
 	commit                      func(assignment.Verified, string, assignment.Clock) error
+	pending                     *pendingSignedRevision
 	fatal                       error
 }
 
@@ -264,17 +275,41 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 	if d.Policy.ID != a.PolicyID || int64(d.Policy.Version) != a.Version || d.Policy.SHA256 != a.WASMHash || d.Sequence != a.DeploymentSequence {
 		return errors.New("assignment metadata differs from signed envelope")
 	}
+	id := fmt.Sprintf("%s/%d/%s/%d", d.Policy.ID, d.Policy.Version, d.Policy.SHA256, d.Sequence)
+	if m.pending != nil {
+		p := m.pending
+		err := activate(p.modulePath, p.policy, p.commit)
+		if p.committed && err != nil {
+			m.fatal = fmt.Errorf("activation failed after durable assignment commit: %w", err)
+		}
+		if err != nil {
+			return err
+		}
+		if !p.committed {
+			return errors.New("activation returned without durable assignment publication")
+		}
+		m.pending = nil
+		if id == p.id {
+			return nil
+		}
+	}
 	r, err := (policyRevisionStager{dirSync: m.syncDir}).create(m.root, a, b.WASM, crypto.EncodePolicySignature(b.ArtifactSignature))
 	if err != nil {
 		return err
 	}
-	committed, uncertain, pending := false, false, false
+	attempt := &pendingSignedRevision{
+		id:         id,
+		dir:        r.dir,
+		modulePath: r.modulePath,
+		policy:     d.Policy,
+	}
+	isPending := false
 	defer func() {
-		if !committed && !uncertain && !pending {
+		if !attempt.committed && !attempt.uncertain && !isPending {
 			_ = os.RemoveAll(r.dir)
 		}
 	}()
-	err = activate(r.modulePath, d.Policy, func() error {
+	attempt.commit = func() error {
 		// Fresh admin trust and fresh health are read after drain/preparation.
 		err := agentstore.WithConfigurationLock(m.configPath+".lock", func() error {
 			fresh, err := m.verify(b)
@@ -291,17 +326,21 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 			return m.commit(fresh, filepath.Base(r.dir), clock)
 		})
 		if errors.Is(err, agentstore.ErrIndeterminate) {
-			uncertain = true
+			attempt.uncertain = true
 			m.fatal = err
 		}
-		committed = err == nil
+		attempt.committed = err == nil
 		return err
-	})
-	pending = errors.Is(err, enforcer.ErrActivationPending)
-	if committed && err != nil {
+	}
+	err = activate(r.modulePath, d.Policy, attempt.commit)
+	isPending = errors.Is(err, enforcer.ErrActivationPending)
+	if isPending {
+		m.pending = attempt
+	}
+	if attempt.committed && err != nil {
 		m.fatal = fmt.Errorf("activation failed after durable assignment commit: %w", err)
 	}
-	if err == nil && !committed {
+	if err == nil && !attempt.committed {
 		return errors.New("activation returned without durable assignment publication")
 	}
 	return err

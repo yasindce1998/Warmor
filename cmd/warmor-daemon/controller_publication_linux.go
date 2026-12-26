@@ -67,7 +67,8 @@ func (m *controllerPublicationManager) install() (publication.Checkpoint, error)
 }
 
 func (m *controllerPublicationManager) commit(v publication.Verified) func() error {
-	return func() error { return m.store.Commit(v, m.trust) }
+	trust := m.trust
+	return func() error { return m.store.Commit(v, trust) }
 }
 
 func (m *controllerPublicationManager) initialize(ctx context.Context, opts *enforcer.Options) (*enforcer.Enforcer, error) {
