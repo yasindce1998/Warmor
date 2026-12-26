@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,21 @@ import (
 	"github.com/yasindce1998/warmor/internal/telemetry"
 	"github.com/yasindce1998/warmor/pkg/controlplane"
 )
+
+// ErrAgentNotRegistered indicates the policy server returned HTTP 404 reporting
+// that this agent ID is no longer registered (e.g. after a snapshot restore).
+var ErrAgentNotRegistered = errors.New("agent not registered")
+
+func isAgentNotRegistered(resp *http.Response) bool {
+	if resp == nil || resp.StatusCode != http.StatusNotFound {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(body), "agent not registered")
+}
 
 // Client connects to the policy management server for policy distribution.
 type Client struct {
@@ -247,6 +263,9 @@ func (c *Client) pollOnce(ctx context.Context) error {
 		resp = full
 	}
 	if resp.StatusCode != http.StatusOK {
+		if isAgentNotRegistered(resp) {
+			return fmt.Errorf("policy assignment: %w", ErrAgentNotRegistered)
+		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return fmt.Errorf("policy assignment: status %d", resp.StatusCode)
 	}
@@ -422,6 +441,10 @@ func (c *Client) SendHeartbeat(ctx context.Context) (err error) {
 	resp, err := c.do(httpReq)
 	if err != nil {
 		return fmt.Errorf("heartbeat: %w", err)
+	}
+	if isAgentNotRegistered(resp) {
+		resp.Body.Close()
+		return fmt.Errorf("heartbeat: %w", ErrAgentNotRegistered)
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()

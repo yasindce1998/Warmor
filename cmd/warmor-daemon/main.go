@@ -401,6 +401,10 @@ func runDaemon(stop <-chan struct{}) {
 	var enf *enforcer.Enforcer
 	var restored assignment.Deployment
 	var controllerPublication *controllerPublicationManager
+	var initialPolicyIdentity string
+	if !controllerPublicationConfigured() && signedManager == nil && *serverURL == "" {
+		initialPolicyIdentity, _ = policyContentIdentity(*policyPath)
+	}
 	if controllerPublicationConfigured() {
 		controllerPublication, err = openControllerPublication()
 		if err == nil {
@@ -545,7 +549,7 @@ func runDaemon(stop <-chan struct{}) {
 		controllerPublicationErr, controllerWatchStop = controllerPublication.watch(ctx, enf)
 		defer controllerWatchStop()
 	} else if policyClient == nil {
-		stopWatcher = watchPolicyActivation(*policyPath, enf.ReloadPolicy, policyWatchInterval)
+		stopWatcher = watchPolicyActivationFrom(*policyPath, initialPolicyIdentity, enf.ReloadPolicy, policyWatchInterval)
 	}
 	defer stopWatcher()
 

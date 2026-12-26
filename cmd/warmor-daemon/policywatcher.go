@@ -67,6 +67,10 @@ func policyContentIdentity(path string) (string, error) {
 // synchronously so an immediate write cannot race goroutine initialization.
 func watchPolicyActivation(path string, activate func() error, interval time.Duration) func() {
 	active, _ := policyContentIdentity(path)
+	return watchPolicyActivationFrom(path, active, activate, interval)
+}
+
+func watchPolicyActivationFrom(path, active string, activate func() error, interval time.Duration) func() {
 	var once sync.Once
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {

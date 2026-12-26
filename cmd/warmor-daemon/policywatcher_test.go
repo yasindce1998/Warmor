@@ -189,3 +189,29 @@ func TestPolicyWatcher_BoundedHashing(t *testing.T) {
 		t.Fatal("oversized signature sidecar accepted by policyContentIdentity")
 	}
 }
+
+func TestPolicyWatcher_DetectsUpdateBetweenLoadAndStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.wasm")
+	writeFile(t, path, "loaded-v1")
+	initial, err := policyContentIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an atomic update occurring after enforcer load but before watcher start.
+	writeFile(t, path, "updated-v2")
+	reloaded := make(chan struct{}, 1)
+	stop := watchPolicyActivationFrom(path, initial, func() error {
+		select {
+		case reloaded <- struct{}{}:
+		default:
+		}
+		return nil
+	}, testWatchInterval)
+	defer stop()
+
+	select {
+	case <-reloaded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher missed update that occurred between load and watcher start")
+	}
+}
