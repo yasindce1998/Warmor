@@ -57,7 +57,7 @@ jobs:
         run: |
           bash -n tests/integration/run-outcomes.sh tests/integration/check-host-outcomes.sh tests/integration/run-vm.sh
           go test -race -p 2 -count=1 ./tests/integration ./cmd/warmor-daemon ./internal/testutil/loadphase
-          go test -race -p 2 -count=1 ./internal/enforcer -run '^TestSupervised'
+          go test -race -p 2 -count=1 ./internal/enforcer -run '^(TestSupervised|TestCandidateBackendUsesProvidedSignatureWithoutDiskRead|TestActivateGenerationCandidate|TestGenerationDurableCommitContract)'
           go test -race -p 2 -tags policyhost_phaseproof -count=1 ./internal/policyhost -run '^TestPhaseProof'
       - name: Verify checked-in BPF inputs match the release revision
         run: bash tests/integration/check-release-bpf-inputs.sh "$GITHUB_SHA"
