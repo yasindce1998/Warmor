@@ -519,3 +519,30 @@ func TestCanaryAutoRollbackServesBase(t *testing.T) {
 		t.Errorf("canary agent after auto-rollback: version %d, want base 1", a.Version)
 	}
 }
+
+func TestRolloutBaseSkipsNeverActivatedStagedVersion(t *testing.T) {
+	store := NewStore()
+	rm := NewRolloutManager(store)
+	dir := t.TempDir()
+	_ = store.CreatePolicy(&Policy{ID: "p"}, writeWASM(t, dir, "v1.wasm", "one"))
+	// Stage v2 without activating it, then directly activate v3.
+	if err := store.StagePolicy("p", writeWASM(t, dir, "v2.wasm", "two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdatePolicy("p", writeWASM(t, dir, "v3.wasm", "three")); err != nil {
+		t.Fatal(err)
+	}
+	state, err := rm.CreateRollout(RolloutConfig{ID: "r", PolicyID: "p", TargetVersion: 3, Percentage: 20})
+	if err != nil {
+		t.Fatalf("CreateRollout failed: %v", err)
+	}
+	if state.BaseVersion != 1 {
+		t.Fatalf("BaseVersion = %d, want 1 (must not select never-activated staged v2)", state.BaseVersion)
+	}
+	if err := rm.AbortRollout("r"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := store.GetPolicy("p"); p.ActiveVersion != 1 {
+		t.Fatalf("ActiveVersion after abort = %d, want 1", p.ActiveVersion)
+	}
+}

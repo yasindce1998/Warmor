@@ -108,9 +108,10 @@ func (s *Server) requireAuth(allowCert bool, roles []string, next http.HandlerFu
 		}
 
 		if s.jwt == nil {
-			// Without a JWT secret there is no way to present credentials
-			// other than a client certificate.
-			if s.insecure {
+			// Without a JWT secret there is no way to present admin credentials.
+			// Never fall through to insecure admin when mTLS is enabled.
+			mtlsEnabled := s.tlsConfig != nil && s.tlsConfig.ClientAuth != tls.NoClientCert
+			if s.insecure && !mtlsEnabled {
 				p := authenticatedPrincipal{admin: true}
 				next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 				return

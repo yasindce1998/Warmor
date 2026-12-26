@@ -489,3 +489,30 @@ func TestMTLSCertAuthenticatesAgentAndRuntimeRoutes(t *testing.T) {
 func newServerTLS(pki testPKI) (*tls.Config, error) {
 	return crypto.NewServerTLSConfig(pki.serverCert, pki.serverKey, pki.caPEM)
 }
+
+func TestMTLSWithInsecureDoesNotGrantAdmin(t *testing.T) {
+	pki := newTestPKI(t)
+	serverTLS, err := newServerTLS(pki)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerConfig{Addr: "127.0.0.1:0", TLSConfig: serverTLS, Insecure: true})
+	ts := httptest.NewUnstartedServer(srv.httpServer.Handler)
+	ts.TLS = serverTLS
+	ts.StartTLS()
+	defer ts.Close()
+
+	clientTLS, err := crypto.NewClientTLSConfig(pki.clientCert, pki.clientKey, pki.caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: clientTLS}}
+	resp, err := hc.Get(ts.URL + "/api/v1/admin/policies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("admin route over mTLS with Insecure=true returned %d, want 401", resp.StatusCode)
+	}
+}

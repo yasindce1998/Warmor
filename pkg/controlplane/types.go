@@ -26,15 +26,19 @@ type Policy struct {
 	Version int64  `json:"version" yaml:"version"`
 	// ActiveVersion is the version served to agents outside of an active
 	// rollout. It trails Version while a newer upload is staged or rolling out.
-	ActiveVersion int64             `json:"active_version" yaml:"active_version"`
-	WASMPath      string            `json:"wasm_path" yaml:"wasm_path"`
-	WASMHash      string            `json:"wasm_hash" yaml:"wasm_hash"`
-	Selector      map[string]string `json:"selector" yaml:"selector"`
-	AuditMode     bool              `json:"audit_mode" yaml:"audit_mode"`
-	Priority      int               `json:"priority" yaml:"priority"`
-	CreatedAt     time.Time         `json:"created_at" yaml:"created_at"`
-	UpdatedAt     time.Time         `json:"updated_at" yaml:"updated_at"`
-	Description   string            `json:"description,omitempty" yaml:"description,omitempty"`
+	ActiveVersion int64 `json:"active_version" yaml:"active_version"`
+	// PreviousActiveVersion records the active version immediately before
+	// the latest promotion so rollouts targeting an already-active revision
+	// do not fall back to a never-activated staged version.
+	PreviousActiveVersion int64             `json:"previous_active_version,omitempty" yaml:"previous_active_version,omitempty"`
+	WASMPath              string            `json:"wasm_path" yaml:"wasm_path"`
+	WASMHash              string            `json:"wasm_hash" yaml:"wasm_hash"`
+	Selector              map[string]string `json:"selector" yaml:"selector"`
+	AuditMode             bool              `json:"audit_mode" yaml:"audit_mode"`
+	Priority              int               `json:"priority" yaml:"priority"`
+	CreatedAt             time.Time         `json:"created_at" yaml:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at" yaml:"updated_at"`
+	Description           string            `json:"description,omitempty" yaml:"description,omitempty"`
 	// Signed reports whether the latest uploaded version carries a detached
 	// ed25519 signature.
 	Signed bool `json:"signed" yaml:"signed"`

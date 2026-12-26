@@ -172,6 +172,9 @@ func (s *Store) AddVersion(id, wasmPath string, sigFile []byte, activate bool) e
 		p.Version++
 		p.UpdatedAt = time.Now()
 		if activate {
+			if p.ActiveVersion != p.Version {
+				p.PreviousActiveVersion = p.ActiveVersion
+			}
 			p.ActiveVersion = p.Version
 		}
 
@@ -199,6 +202,9 @@ func (s *Store) SetActiveVersion(id string, version int64) error {
 	}
 	return s.mutateLocked("policy.activate", id, func() error {
 		p = clonePolicy(p)
+		if p.ActiveVersion != version {
+			p.PreviousActiveVersion = p.ActiveVersion
+		}
 		p.ActiveVersion = version
 		p.UpdatedAt = time.Now()
 		s.policies[id] = p

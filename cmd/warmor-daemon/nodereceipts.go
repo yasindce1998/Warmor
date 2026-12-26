@@ -59,16 +59,16 @@ func validateNodeReceiptMode() error {
 }
 
 func runNodeReceipts(ctx context.Context, client *nodereceipt.Client) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
 	for {
 		if err := client.Report(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("Node activation receipt withheld: %v", err)
 		}
+		timer := time.NewTimer(client.NextReportDelay())
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }
