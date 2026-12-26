@@ -27,22 +27,27 @@ import (
 // Missing or invalid signatures increment
 // warmor_policy_signature_failures_total{source="file"}.
 func ReadVerifiedPolicy(path string, pub ed25519.PublicKey) ([]byte, error) {
+	data, _, err := readVerifiedPolicyWithSignature(path, pub)
+	return data, err
+}
+
+func readVerifiedPolicyWithSignature(path string, pub ed25519.PublicKey) ([]byte, []byte, error) {
 	if wasm.IsYAMLPolicy(path) {
-		return nil, fmt.Errorf("%s: signature verification requires a compiled .wasm policy (YAML policies are compiled at load time and cannot be signed)", path)
+		return nil, nil, fmt.Errorf("%s: signature verification requires a compiled .wasm policy (YAML policies are compiled at load time and cannot be signed)", path)
 	}
 	// Resolve the immutable revision pointer once for a consistent pair.
 	resolved, err := resolvePolicyRevisionPath(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	data, err := crypto.ReadVerifiedPolicy(pub, resolved, wasm.MaxPolicySize)
+	data, sig, err := crypto.ReadVerifiedPolicyWithSignature(pub, resolved, wasm.MaxPolicySize)
 	if err != nil {
 		if errors.Is(err, crypto.ErrPolicyUnsigned) || errors.Is(err, crypto.ErrPolicySignatureInvalid) {
 			metrics.RecordPolicySignatureFailure(metrics.PolicySourceFile)
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	return data, nil
+	return data, sig, nil
 }
 
 // PolicyValidation describes what ValidatePolicy checked.

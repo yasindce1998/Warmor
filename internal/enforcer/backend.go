@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	policycrypto "github.com/yasindce1998/warmor/internal/crypto"
 	"github.com/yasindce1998/warmor/internal/policyhost"
 	"github.com/yasindce1998/warmor/internal/policyhost/protocol"
 	"github.com/yasindce1998/warmor/internal/policymeta"
@@ -109,16 +108,11 @@ func inProcessBackend(ctx context.Context, rt *wasm.Runtime, timeout time.Durati
 	return &policyBackend{evaluator: evaluator, pool: pool, runtime: rt}, nil
 }
 
-func (e *Enforcer) candidateBackend(path string, data []byte) (*policyBackend, error) {
+func (e *Enforcer) candidateBackend(path string, data, sig []byte) (*policyBackend, error) {
 	if e.supervisor != nil {
 		if data != nil {
-			resolved, err := resolveSupervisedPolicyPath(path)
-			if err != nil {
-				return nil, err
-			}
-			sig, err := policycrypto.ReadFileLimited(resolved+policycrypto.PolicySignatureExt, policycrypto.MaxPolicySignatureFileSize)
-			if err != nil {
-				return nil, err
+			if len(sig) == 0 {
+				return nil, errors.New("supervised backend requires signature bytes alongside in-memory policy")
 			}
 			staged, err := policyhost.Stage(data, sig, e.verifyKey)
 			if err != nil {
