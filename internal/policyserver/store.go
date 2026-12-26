@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -362,12 +363,25 @@ func (s *Store) RegisterAgent(req *RegisterRequest) *Agent {
 	return a
 }
 
+var (
+	// ErrAgentNotFound is returned when an admin operation targets an unknown agent ID.
+	ErrAgentNotFound = errors.New("agent not found")
+	// ErrInvalidLabels is returned when agent labels exceed validation bounds.
+	ErrInvalidLabels = errors.New("invalid labels")
+)
+
 // RegisterAgentChecked commits an agent registration before returning success.
+// Agent-supplied labels are stored as ReportedLabels only; operator-authoritative
+// Labels used for policy selection and download authorization must be set via
+// SetAgentLabels.
 func (s *Store) RegisterAgentChecked(req *RegisterRequest) (*Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if req == nil || !validStateID(req.ID) {
 		return nil, fmt.Errorf("valid agent id required")
+	}
+	if !validLabels(req.Labels) {
+		return nil, ErrInvalidLabels
 	}
 	var result *Agent
 	err := s.mutateLocked("agent.register", req.ID, func() error {
@@ -379,9 +393,37 @@ func (s *Store) RegisterAgentChecked(req *RegisterRequest) (*Agent, error) {
 			s.agents[req.ID] = a
 		}
 		a.Hostname = req.Hostname
-		a.Labels = maps.Clone(req.Labels)
+		a.ReportedLabels = maps.Clone(req.Labels)
 		a.LastHeartbeat = time.Now()
 		a.Status = AgentStatusActive
+		result = cloneAgent(a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// SetAgentLabels replaces an agent's operator-authoritative Labels used for
+// legacy policy selection, WASM download authorization, and telemetry cohorts.
+func (s *Store) SetAgentLabels(id string, labels map[string]string) (*Agent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !validStateID(id) {
+		return nil, ErrAgentNotFound
+	}
+	if !validLabels(labels) {
+		return nil, ErrInvalidLabels
+	}
+	if _, exists := s.agents[id]; !exists {
+		return nil, ErrAgentNotFound
+	}
+	var result *Agent
+	err := s.mutateLocked("agent.labels", id, func() error {
+		a := cloneAgent(s.agents[id])
+		a.Labels = maps.Clone(labels)
+		s.agents[id] = a
 		result = cloneAgent(a)
 		return nil
 	})
@@ -452,4 +494,9 @@ func (s *Store) MarkStaleAgentsChecked(threshold time.Duration) error {
 }
 
 func clonePolicy(p *Policy) *Policy { cp := *p; cp.Selector = maps.Clone(p.Selector); return &cp }
-func cloneAgent(a *Agent) *Agent    { cp := *a; cp.Labels = maps.Clone(a.Labels); return &cp }
+func cloneAgent(a *Agent) *Agent {
+	cp := *a
+	cp.Labels = maps.Clone(a.Labels)
+	cp.ReportedLabels = maps.Clone(a.ReportedLabels)
+	return &cp
+}

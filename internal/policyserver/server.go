@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -158,6 +159,7 @@ func NewServer(cfg ServerConfig) *Server {
 	mux.HandleFunc(controlplane.RouteAdminDeployments, s.requireJWT(s.handleAdminDeployment))
 	mux.HandleFunc(controlplane.RouteAdminPolicyPrefix, s.requireJWT(s.handleAdminPolicy))
 	mux.HandleFunc(controlplane.RouteAdminAgents, s.requireJWT(s.handleAdminAgents))
+	mux.HandleFunc(controlplane.RouteAdminAgentPrefix, s.requireJWT(s.handleAdminAgent))
 	mux.HandleFunc(controlplane.RouteAdminRollouts, s.requireJWT(s.handleAdminRollouts))
 	mux.HandleFunc(controlplane.RouteAdminRolloutPrefix, s.requireJWT(s.handleAdminRollout))
 	mux.HandleFunc(controlplane.RouteAdminDrift, s.requireJWT(s.handleAdminDrift))
@@ -377,7 +379,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 	agent, err := s.store.RegisterAgentChecked(&req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, ErrInvalidLabels) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)
@@ -671,6 +677,45 @@ func (s *Server) handleAdminAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	agents := s.store.ListAgents()
 	writeJSON(w, http.StatusOK, agents)
+}
+
+func (s *Server) handleAdminAgent(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, controlplane.RouteAdminAgentPrefix)
+	id, ok := strings.CutSuffix(rest, "/labels")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPut {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Labels map[string]string `json:"labels"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, controlplane.MaxAgentRequestBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	agent, err := s.store.SetAgentLabels(id, req.Labels)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		switch {
+		case errors.Is(err, ErrAgentNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, ErrInvalidLabels):
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, http.StatusOK, agent)
 }
 
 func (s *Server) handleAdminRollouts(w http.ResponseWriter, r *http.Request) {

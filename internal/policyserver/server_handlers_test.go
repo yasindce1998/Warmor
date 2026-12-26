@@ -141,6 +141,9 @@ func TestHeartbeatResponses(t *testing.T) {
 	srv, ts := setupTestServer(t)
 	defer ts.Close()
 	srv.Store().RegisterAgent(&RegisterRequest{ID: "a1", Labels: map[string]string{"env": "prod"}})
+	if _, err := srv.Store().SetAgentLabels("a1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
 	post := func() map[string]any {
 		t.Helper()

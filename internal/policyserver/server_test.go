@@ -153,13 +153,16 @@ func TestPolicyMatching(t *testing.T) {
 		Priority: 10,
 	}, wasmPath)
 
-	// Register an agent with matching labels
+	// Register an agent with reported labels, then assign authoritative labels.
 	body, _ := json.Marshal(RegisterRequest{
 		ID:       "agent-prod",
 		Hostname: "prod-node",
 		Labels:   map[string]string{"env": "prod", "tier": "web"},
 	})
 	_, _ = http.Post(ts.URL+"/api/v1/register", "application/json", bytes.NewReader(body))
+	if _, err := srv.store.SetAgentLabels("agent-prod", map[string]string{"env": "prod", "tier": "web"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Get policy for agent
 	resp, err := http.Get(ts.URL + "/api/v1/policy?agent_id=agent-prod")
@@ -194,6 +197,9 @@ func TestPolicyMatching(t *testing.T) {
 		Labels:   map[string]string{"env": "dev"},
 	})
 	_, _ = http.Post(ts.URL+"/api/v1/register", "application/json", bytes.NewReader(body))
+	if _, err := srv.store.SetAgentLabels("agent-dev", map[string]string{"env": "dev"}); err != nil {
+		t.Fatal(err)
+	}
 
 	resp, _ = http.Get(ts.URL + "/api/v1/policy?agent_id=agent-dev")
 	resp.Body.Close()
@@ -367,6 +373,9 @@ func TestRolloutAffectsPolicyDistribution(t *testing.T) {
 		Labels: map[string]string{"app": "web"},
 	})
 	_, _ = http.Post(ts.URL+"/api/v1/register", "application/json", bytes.NewReader(body))
+	if _, err := srv.Store().SetAgentLabels("agent-1", map[string]string{"app": "web"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create rollout at 100% targeting v2
 	_, _ = srv.Rollouts().CreateRollout(RolloutConfig{

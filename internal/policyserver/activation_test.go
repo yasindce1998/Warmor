@@ -33,6 +33,9 @@ func TestClientUncertainActivationWithdrawsOldAcknowledgement(t *testing.T) {
 	if err := c.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := srv.Store().SetAgentLabels("a", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 	c.poll(ctx)
 	if c.policyID == "" {
 		t.Fatal("initial activation failed")
@@ -74,6 +77,9 @@ func TestClientSameVersionReassignmentAndActivationRetry(t *testing.T) {
 		},
 	})
 	if err := c.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store().SetAgentLabels("a", map[string]string{"env": "prod"}); err != nil {
 		t.Fatal(err)
 	}
 	c.poll(ctx)
@@ -183,6 +189,9 @@ func TestClientDoesNotAcknowledgeBeforeActivationReturns(t *testing.T) {
 	})
 	ctx := context.Background()
 	if err := c.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store().SetAgentLabels("a", map[string]string{"env": "prod"}); err != nil {
 		t.Fatal(err)
 	}
 	go func() { c.poll(ctx); close(done) }()

@@ -75,8 +75,11 @@ func TestClientRegisterPollAndHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent, ok := srv.Store().GetAgent("agent-1")
-	if !ok || agent.Hostname != "node-1" || agent.Labels["env"] != "prod" {
+	if !ok || agent.Hostname != "node-1" || agent.ReportedLabels["env"] != "prod" || len(agent.Labels) != 0 {
 		t.Fatalf("agent not registered correctly: %+v", agent)
+	}
+	if _, err := srv.Store().SetAgentLabels("agent-1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
 	}
 
 	// First poll pulls version 1 and its WASM.
@@ -122,6 +125,9 @@ func TestClientRegisterPollAndHeartbeat(t *testing.T) {
 func TestClientPollWithoutCallback(t *testing.T) {
 	srv, ts, _ := setupClientEnv(t)
 	srv.Store().RegisterAgent(&RegisterRequest{ID: "a", Labels: map[string]string{"env": "prod"}})
+	if _, err := srv.Store().SetAgentLabels("a", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
 	c := NewClient(ClientConfig{ServerURL: ts.URL, AgentID: "a"})
 	c.poll(context.Background())
@@ -268,6 +274,9 @@ func TestClientFetchWASMNotFound(t *testing.T) {
 func TestClientPollLoop(t *testing.T) {
 	srv, ts, _ := setupClientEnv(t)
 	srv.Store().RegisterAgent(&RegisterRequest{ID: "loop", Labels: map[string]string{"env": "prod"}})
+	if _, err := srv.Store().SetAgentLabels("loop", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := newUpdateRecorder()
 	c := NewClient(ClientConfig{ServerURL: ts.URL, AgentID: "loop", OnUpdate: rec.onUpdate})
@@ -363,6 +372,9 @@ func TestClientAppliesRollback(t *testing.T) {
 		recs[id] = newUpdateRecorder()
 		clients[id] = NewClient(ClientConfig{ServerURL: ts.URL, AgentID: id, Labels: map[string]string{"env": "prod"}, OnUpdate: recs[id].onUpdate})
 		if err := clients[id].Register(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.Store().SetAgentLabels(id, map[string]string{"env": "prod"}); err != nil {
 			t.Fatal(err)
 		}
 		clients[id].poll(ctx)

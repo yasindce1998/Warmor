@@ -62,6 +62,10 @@ func TestSignedPolicyDistributionEndToEnd(t *testing.T) {
 		}
 	}
 	upload("v1.wasm", good, sk.SignPolicyFile(good), true)
+	srv.Store().RegisterAgent(&policyserver.RegisterRequest{ID: "node-1"})
+	if _, err := srv.Store().SetAgentLabels("node-1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Daemon side.
 	policyPath := filepath.Join(dir, "policy.wasm")

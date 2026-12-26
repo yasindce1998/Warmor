@@ -121,6 +121,11 @@ func TestPolicyClientWithToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	srv.Store().RegisterAgent(&policyserver.RegisterRequest{ID: "agent-1"})
+	if _, err := srv.Store().SetAgentLabels("agent-1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Token comes from the environment when --server-token is unset.
 	t.Setenv(serverTokenEnv, tok)
 	r := &received{got: make(chan struct{}, 1)}
@@ -135,8 +140,8 @@ func TestPolicyClientWithToken(t *testing.T) {
 	if got := waitReceived(t, r); got != "server-wasm" {
 		t.Errorf("received %q", got)
 	}
-	if a, ok := srv.Store().GetAgent("agent-1"); !ok || a.Labels["env"] != "prod" {
-		t.Errorf("agent not registered with labels: %+v", a)
+	if a, ok := srv.Store().GetAgent("agent-1"); !ok || a.Labels["env"] != "prod" || a.ReportedLabels["env"] != "prod" {
+		t.Errorf("agent not registered with expected labels: %+v", a)
 	}
 	cancel()
 	<-done
@@ -176,7 +181,11 @@ func TestPolicyClientWithMTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ts := startPolicyServer(t, policyserver.ServerConfig{TLSConfig: serverTLS}, true)
+	srv, ts := startPolicyServer(t, policyserver.ServerConfig{TLSConfig: serverTLS}, true)
+	srv.Store().RegisterAgent(&policyserver.RegisterRequest{ID: "agent-1"})
+	if _, err := srv.Store().SetAgentLabels("agent-1", map[string]string{"env": "prod"}); err != nil {
+		t.Fatal(err)
+	}
 
 	caFile := writeFile(t, filepath.Join(dir, "ca.crt"), string(ca.CertPEM))
 	certFile := writeFile(t, filepath.Join(dir, "agent.crt"), string(cc))

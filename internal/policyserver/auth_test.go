@@ -61,6 +61,7 @@ var adminRoutes = []route{
 	{http.MethodPut, "/api/v1/admin/policies/some-id"},
 	{http.MethodDelete, "/api/v1/admin/policies/some-id"},
 	{http.MethodGet, "/api/v1/admin/agents"},
+	{http.MethodPut, "/api/v1/admin/agents/some-id/labels"},
 	{http.MethodGet, "/api/v1/admin/rollouts"},
 	{http.MethodPost, "/api/v1/admin/rollouts"},
 	{http.MethodGet, "/api/v1/admin/rollouts/some-id"},

@@ -18,7 +18,7 @@ func TestRoutesShareAPIPrefix(t *testing.T) {
 		RouteRegister, RouteHeartbeat, RoutePolicy, RoutePolicyWASM, RouteDeployment,
 		RouteTelemetrySession, RouteContainersBind, RouteContainersPrefix,
 		RouteAdminTelemetry, RouteAdminPolicies, RouteAdminPolicyPrefix,
-		RouteAdminDeployments, RouteAdminAgents, RouteAdminRollouts,
+		RouteAdminDeployments, RouteAdminAgents, RouteAdminAgentPrefix, RouteAdminRollouts,
 		RouteAdminRolloutPrefix, RouteAdminDrift,
 	}
 	for _, route := range routes {
