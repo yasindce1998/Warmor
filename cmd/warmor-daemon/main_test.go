@@ -82,3 +82,20 @@ func TestMain_InvalidFlagValues(t *testing.T) {
 		assertContains(t, "stderr", r.stderr, "invalid value")
 	}
 }
+
+func TestNonPositiveIntervalsRejected(t *testing.T) {
+	for _, tc := range []struct {
+		flag, val, want string
+	}{
+		{"-stats-interval", "0s", "--stats-interval must be positive"},
+		{"-stats-interval", "-5s", "--stats-interval must be positive"},
+		{"-poll-interval", "0s", "--poll-interval must be positive"},
+		{"-poll-interval", "-1s", "--poll-interval must be positive"},
+	} {
+		r := runChild(t, nil, tc.flag, tc.val)
+		if r.code != 1 {
+			t.Errorf("%s %s: exit = %d, want 1 (stderr: %s)", tc.flag, tc.val, r.code, r.stderr)
+		}
+		assertContains(t, "stderr", r.stderr, tc.want)
+	}
+}

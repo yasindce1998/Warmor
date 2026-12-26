@@ -126,9 +126,15 @@ func TestSelectorMatches(t *testing.T) {
 	if selectorMatches(map[string]string{"a": "1"}, nil) {
 		t.Error("non-empty selector must not match nil labels")
 	}
-	// A selector requiring an empty value matches a missing label (map zero value).
-	if !selectorMatches(map[string]string{"a": ""}, map[string]string{}) {
-		t.Error("expected empty-value selector to match missing label")
+	// An empty-value selector requires the label key to be present with "".
+	if selectorMatches(map[string]string{"a": ""}, map[string]string{}) {
+		t.Error("expected empty-value selector not to match missing label")
+	}
+	if selectorMatches(map[string]string{"a": ""}, nil) {
+		t.Error("expected empty-value selector not to match nil labels")
+	}
+	if !selectorMatches(map[string]string{"a": ""}, map[string]string{"a": ""}) {
+		t.Error("expected empty-value selector to match present empty label")
 	}
 }
 

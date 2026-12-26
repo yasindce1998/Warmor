@@ -3,29 +3,63 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/yasindce1998/warmor/internal/crypto"
+	"github.com/yasindce1998/warmor/internal/wasm"
 )
 
 const policyWatchInterval = 2 * time.Second
+
+func hashFileLimited(path string, maxSize int64) ([sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	f, err := os.Open(path)
+	if err != nil {
+		return zero, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return zero, err
+	}
+	if !info.Mode().IsRegular() {
+		return zero, fmt.Errorf("%s is not a regular file", path)
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, maxSize+1))
+	if err != nil {
+		return zero, err
+	}
+	if n > maxSize {
+		return zero, fmt.Errorf("%s exceeds maximum size of %d bytes", path, maxSize)
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum, nil
+}
 
 func policyContentIdentity(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(resolved)
+	policySum, err := hashFileLimited(resolved, wasm.MaxPolicySize)
 	if err != nil {
 		return "", err
 	}
-	sig, err := os.ReadFile(resolved + ".sig")
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
+	sigSum, err := hashFileLimited(resolved+crypto.PolicySignatureExt, crypto.MaxPolicySignatureFileSize)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		sigSum = sha256.Sum256(nil)
 	}
-	return fmt.Sprintf("%x/%x", sha256.Sum256(data), sha256.Sum256(sig)), nil
+	return fmt.Sprintf("%x/%x", policySum, sigSum), nil
 }
 
 // Hash content instead of increasing mtime, and acknowledge only a successful

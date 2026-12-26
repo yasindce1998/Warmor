@@ -341,7 +341,8 @@ func selectorMatches(selector, labels map[string]string) bool {
 		return true
 	}
 	for k, v := range selector {
-		if labels[k] != v {
+		got, ok := labels[k]
+		if !ok || got != v {
 			return false
 		}
 	}
