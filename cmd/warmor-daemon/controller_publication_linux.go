@@ -14,6 +14,11 @@ import (
 	"github.com/yasindce1998/warmor/internal/nodereceipt"
 )
 
+type pendingControllerPublication struct {
+	verified publication.Verified
+	commit   func() error
+}
+
 type controllerPublicationManager struct {
 	mu         sync.Mutex // serializes trust installation, activation and receipt snapshots
 	store      *publication.CheckpointStore
@@ -21,6 +26,7 @@ type controllerPublicationManager struct {
 	trustPath  string
 	projection string
 	trust      publication.TrustRevision
+	pending    *pendingControllerPublication
 	blocked    bool
 }
 
@@ -130,6 +136,22 @@ func (m *controllerPublicationManager) reconcile(enf *enforcer.Enforcer) (bool, 
 }
 
 func (m *controllerPublicationManager) reconcileLocked(enf *enforcer.Enforcer) error {
+	return m.reconcileWith(enf.ActivateControllerPublication)
+}
+
+func (m *controllerPublicationManager) reconcileWith(activate func(publication.Verified, func() error) error) error {
+	if m.pending != nil {
+		err := activate(m.pending.verified, m.pending.commit)
+		if err != nil {
+			if errors.Is(err, enforcer.ErrActivationPending) || errors.Is(err, publication.ErrIndeterminate) {
+				m.blocked = true
+			}
+			return err
+		}
+		m.pending = nil
+		m.blocked = false
+		return nil
+	}
 	previousTrust := m.trust
 	floor, err := m.install()
 	if err != nil {
@@ -145,9 +167,13 @@ func (m *controllerPublicationManager) reconcileLocked(enf *enforcer.Enforcer) e
 	}
 	v, _, err := publication.ReadProjection(m.projection, m.trust.VerificationTrust(), floor)
 	if err == nil && v.Checkpoint() != floor {
-		err = enf.ActivateControllerPublication(v, m.commit(v))
+		commit := m.commit(v)
+		err = activate(v, commit)
 		if err == nil {
 			m.blocked = false
+		} else if errors.Is(err, enforcer.ErrActivationPending) {
+			m.pending = &pendingControllerPublication{verified: v, commit: commit}
+			m.blocked = true
 		}
 	}
 	if errors.Is(err, publication.ErrIndeterminate) {
@@ -192,7 +218,7 @@ func (m *controllerPublicationManager) watch(ctx context.Context, enf *enforcer.
 				return
 			case <-ticker.C:
 				blocked, err := m.reconcile(enf)
-				if blocked {
+				if blocked && !errors.Is(err, enforcer.ErrActivationPending) {
 					fatal <- fmt.Errorf("no authorized committed evaluator: %w", err)
 					return
 				}

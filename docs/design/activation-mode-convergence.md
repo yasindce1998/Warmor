@@ -48,14 +48,16 @@ All refusal guards remain intact until the corresponding combined VM gate passes
    - Next: wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract (no second pointer/store transaction).
    - Required VM acceptance: crash/power-loss before pointer flip (old stays live), after pointer flip before store write (retry resolves same immutable revision; restart loads last durable store), and replay-mark monotonicity across retry.
 2. **Signed controller publication + atomic generations**
-   - Audit of `cmd/warmor-daemon/controller_publication_linux.go` findings:
-     - `commit(v)` now captures `trust := m.trust` by value so a deferred retry cannot observe a later `m.install()`.
-     - `reconcileLocked` does not yet track a pending `ErrActivationPending` revision across reconcile ticks (it would re-read the projection and pass a different `publication.Verified` value), nor does it latch `m.blocked` on `ErrActivationPending`. Both must be wired before lifting the `resolveActivationMode` refusal guard.
-   - Replace `controllerFault` on rollback failure with atomic-generation staging (rejected candidate never mutates the live map), keeping `AuditMode` enforced until enforce-mode qualification finishes.
+   - `controllerPublicationManager` (`cmd/warmor-daemon/controller_publication_linux.go`) now captures `trust := m.trust` by value in `commit(v)`, tracks `ErrActivationPending` in `m.pending` and retries the original verified publication before reading newer projections, latches `m.blocked = true` while pending so receipts are suppressed, and lets `watch()` retry instead of exiting fatally (verified by `controller_publication_pending_test.go`).
+   - Next: replace `controllerFault` on rollback failure with atomic-generation staging (rejected candidate never mutates the live map), keeping `AuditMode` enforced until enforce-mode qualification finishes.
    - Required VM acceptance: invalid candidate rejection, stale publication refusal, and fresh receipt quorum across atomic swap + restart.
 3. **Supervised policy host + signed assignments**
-   - Extend `agentstore` to carry the child-observed metadata contract (`policymeta.Source`) separated by `candidateBackend`.
-   - Required VM acceptance: run `supervised-host-outcomes.yml` with `--signed-assignments` in both legacy and atomic map modes.
+   - Code audit findings (`internal/enforcer/backend.go`, `internal/enforcer/signed_assignment.go`, `cmd/warmor-daemon/signedpolicy.go`):
+     - `candidateBackend` already separates metadata observation (`policymeta.Source` via `hostEvaluator`) from in-process WASM loading, and `checkAssignment` already trusts child-observed metadata in host mode.
+     - **Signature-path coupling:** when `data != nil`, `candidateBackend` re-reads `resolved + ".sig"` from disk instead of accepting caller-provided signature bytes from `assignment.Bundle`. Passing `(data, sig)` removes that coupling.
+     - **Dual declaration-digest pins:** `assignmentConfig.TrustedDeclarationDigests` and `policyhost.Config`'s `PolicyDeclarationDigests` are configured independently; derive or enforce equality so trust rotations cannot accept a module in one layer while silently disabling caches/static rules in the other.
+     - **Host retention bound:** `DefaultSupervisedConfig` sets `MaxHosts: 2`, matching `active` + `retiring`; ensure rejected candidates always close their child host before a third activation begins.
+   - Required VM acceptance: run `supervised-host-outcomes.yml` with `--signed-assignments` (envelope signing, `agentstore` replay marks, clock lease, and child crash/restart) in both legacy and atomic map modes before lifting `errSignedDaemonSupervisedUnsupported`.
 
 ### Phase 4: Flip the Linux default
 - Only after Phases 2–3 pass on supported kernels in CI (`lsm-test.yml`, `daemon-outcome-vm.yml`, `supervised-host-outcomes.yml`), make atomic generations the default on Linux hosts where BPF-LSM generation dispatch is available, keeping the legacy path only as an explicit fallback (or retiring it for non-atomic-capable kernels only).
