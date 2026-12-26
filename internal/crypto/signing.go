@@ -221,22 +221,30 @@ func VerifyPolicySignature(pub ed25519.PublicKey, wasmData, sigFile []byte) erro
 // callers must load the returned bytes rather than re-reading path, so what
 // runs is exactly what was verified.
 func ReadVerifiedPolicy(pub ed25519.PublicKey, path string, maxSize int64) ([]byte, error) {
+	data, _, err := ReadVerifiedPolicyWithSignature(pub, path, maxSize)
+	return data, err
+}
+
+// ReadVerifiedPolicyWithSignature behaves like ReadVerifiedPolicy and also
+// returns the raw detached signature bytes read from PolicySignaturePath(path)
+// so callers such as policyhost.Stage do not re-read the signature file.
+func ReadVerifiedPolicyWithSignature(pub ed25519.PublicKey, path string, maxSize int64) ([]byte, []byte, error) {
 	data, err := ReadFileLimited(path, maxSize)
 	if err != nil {
-		return nil, fmt.Errorf("read policy: %w", err)
+		return nil, nil, fmt.Errorf("read policy: %w", err)
 	}
 	sigPath := PolicySignaturePath(path)
 	sigFile, err := ReadFileLimited(sigPath, MaxPolicySignatureFileSize)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%s: %w (no %s)", path, ErrPolicyUnsigned, sigPath)
+			return nil, nil, fmt.Errorf("%s: %w (no %s)", path, ErrPolicyUnsigned, sigPath)
 		}
-		return nil, fmt.Errorf("read policy signature: %w", err)
+		return nil, nil, fmt.Errorf("read policy signature: %w", err)
 	}
 	if err := VerifyPolicySignature(pub, data, sigFile); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return data, nil
+	return data, sigFile, nil
 }
 
 // ReadFileLimited reads a regular file, failing if it exceeds maxSize bytes.

@@ -565,3 +565,38 @@ func TestSupervisedRelativePolicyAndRevisionAliasPaths(t *testing.T) {
 		t.Fatal("relative alias bypassed no-follow signature staging", err)
 	}
 }
+
+func TestCandidateBackendUsesProvidedSignatureWithoutDiskRead(t *testing.T) {
+	c := supervisedConfig(t)
+	e, _, key := supervisedEnforcer(t, wasmtest.ConstPolicy(0, nil), c, false)
+	module := wasmtest.ConstPolicy(1, nil)
+	sig := ed25519.Sign(key, module)
+	missing := filepath.Join(t.TempDir(), "does-not-exist.wasm")
+
+	// Missing signature bytes must fail closed rather than reading missing+".sig".
+	if b, err := e.candidateBackend(missing, module, nil); err == nil || b != nil {
+		if b != nil {
+			b.close()
+		}
+		t.Fatalf("expected error when signature bytes omitted, got b=%v err=%v", b, err)
+	}
+	// Invalid signature bytes must fail closed.
+	badSig := append([]byte(nil), sig...)
+	badSig[0] ^= 0xff
+	if b, err := e.candidateBackend(missing, module, badSig); err == nil || b != nil {
+		if b != nil {
+			b.close()
+		}
+		t.Fatalf("expected error for invalid signature bytes, got b=%v err=%v", b, err)
+	}
+	// Valid (data, sig) must stage and start without touching the filesystem path.
+	b, err := e.candidateBackend(missing, module, sig)
+	if err != nil {
+		t.Fatalf("in-memory supervised candidate failed: %v", err)
+	}
+	defer b.close()
+	res, err := b.evaluator.Evaluate(context.Background(), &api.Event{})
+	if err != nil || res.Action != api.ActionDeny {
+		t.Fatalf("unexpected evaluation result: res=%+v err=%v", res, err)
+	}
+}

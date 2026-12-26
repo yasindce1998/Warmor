@@ -50,7 +50,7 @@ func rejectEventMuDelayedAllow(t *testing.T, atomic bool) {
 		completed <- nil
 	}()
 	<-queued
-	backend, rejectErr := e.candidateBackend(candidate, nil)
+	backend, rejectErr := e.candidateBackend(candidate, nil, nil)
 	if backend != nil {
 		backend.close()
 	}

@@ -280,7 +280,7 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 			return fmt.Errorf("%w: retry original immutable revision %s", ErrActivationPending, pendingPath)
 		}
 		if pendingPath != "" {
-			data, err := e.generationPolicyBytes(path)
+			data, _, err := e.generationPolicyBytes(path)
 			if err != nil || sha256.Sum256(data) != g.pending.digest {
 				return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"), err)
 			}
@@ -295,11 +295,11 @@ func (e *Enforcer) activateGeneration(path string, commit func() error, genTelem
 	if g.next == math.MaxUint64 {
 		return errors.New("generation IDs exhausted; restart required")
 	}
-	data, err := e.generationPolicyBytes(path)
+	data, sig, err := e.generationPolicyBytes(path)
 	if err != nil {
 		return err
 	}
-	backend, err := e.candidateBackend(path, data)
+	backend, err := e.candidateBackend(path, data, sig)
 	if err != nil {
 		return err
 	}
@@ -385,14 +385,15 @@ func (e *Enforcer) abortGenerationCandidate(id uint64) error {
 
 // Generation candidates must already be compiled. Read/verify once, then load
 // exactly those bytes; a mutable standalone path cannot change pending identity.
-func (e *Enforcer) generationPolicyBytes(path string) ([]byte, error) {
+func (e *Enforcer) generationPolicyBytes(path string) ([]byte, []byte, error) {
 	if wasm.IsYAMLPolicy(path) {
-		return nil, errors.New("atomic generations require compiled WASM candidates")
+		return nil, nil, errors.New("atomic generations require compiled WASM candidates")
 	}
 	if e.verifyKey != nil {
-		return ReadVerifiedPolicy(path, e.verifyKey)
+		return readVerifiedPolicyWithSignature(path, e.verifyKey)
 	}
-	return crypto.ReadFileLimited(path, wasm.MaxPolicySize)
+	data, err := crypto.ReadFileLimited(path, wasm.MaxPolicySize)
+	return data, nil, err
 }
 
 func (e *Enforcer) currentDecisionCache() *cache.DecisionCache {

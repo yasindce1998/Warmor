@@ -79,7 +79,7 @@ func (e *Enforcer) activatePolicy(path string, expected *assignment.Policy, dura
 	if signed != nil {
 		data = signed.verified.Artifact()
 	}
-	newBackend, err := e.candidateBackend(path, data)
+	newBackend, err := e.candidateBackend(path, data, nil)
 	metrics.RecordPolicyLoad(pid, err)
 	if err != nil {
 		return err
