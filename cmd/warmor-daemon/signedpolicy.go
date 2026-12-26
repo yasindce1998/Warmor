@@ -268,9 +268,9 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 	if err != nil {
 		return err
 	}
-	committed, uncertain := false, false
+	committed, uncertain, pending := false, false, false
 	defer func() {
-		if !committed && !uncertain {
+		if !committed && !uncertain && !pending {
 			_ = os.RemoveAll(r.dir)
 		}
 	}()
@@ -297,6 +297,7 @@ func (m *signedPolicyManager) update(a *policyserver.PolicyAssignment, data []by
 		committed = err == nil
 		return err
 	})
+	pending = errors.Is(err, enforcer.ErrActivationPending)
 	if committed && err != nil {
 		m.fatal = fmt.Errorf("activation failed after durable assignment commit: %w", err)
 	}
