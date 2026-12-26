@@ -83,11 +83,9 @@ func (rm *RolloutManager) CreateRollout(cfg RolloutConfig) (*RolloutState, error
 	// it replaced.
 	base := policy.ActiveVersion
 	if base == target {
-		base = 0
-		for v := range s.versions[cfg.PolicyID] {
-			if v < target && v > base {
-				base = v
-			}
+		base = policy.PreviousActiveVersion
+		if base == 0 || s.versions[cfg.PolicyID][base] == nil || base == target {
+			return nil, fmt.Errorf("policy %s has no recorded previous active version to roll out from", cfg.PolicyID)
 		}
 	}
 	if base == 0 {
@@ -135,6 +133,9 @@ func (rm *RolloutManager) UpdatePercentage(rolloutID string, pct int) error {
 		state = cloneRollout(state)
 		if pct == 100 {
 			p := clonePolicy(s.policies[state.PolicyID])
+			if p.ActiveVersion != state.TargetVersion {
+				p.PreviousActiveVersion = p.ActiveVersion
+			}
 			p.ActiveVersion, p.UpdatedAt = state.TargetVersion, time.Now()
 			s.policies[p.ID] = p
 			now := time.Now()
@@ -168,6 +169,9 @@ func (rm *RolloutManager) AbortRollout(rolloutID string) error {
 	return s.mutateLocked("rollout.abort", rolloutID, func() error {
 		state = cloneRollout(state)
 		p := clonePolicy(s.policies[state.PolicyID])
+		if p.ActiveVersion != state.BaseVersion {
+			p.PreviousActiveVersion = p.ActiveVersion
+		}
 		p.ActiveVersion, p.UpdatedAt = state.BaseVersion, time.Now()
 		s.policies[p.ID] = p
 		now := time.Now()

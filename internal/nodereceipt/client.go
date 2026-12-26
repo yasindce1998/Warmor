@@ -132,6 +132,23 @@ func (c *Client) Report(ctx context.Context) (err error) {
 	return c.post(ctx, "/v1/node-receipts", Receipt{Challenge: c.challenge.Nonce, BootEpoch: c.epoch, Sequence: c.sequence, MeasuredAt: time.Now().UTC(), Manifest: observed, Active: active}, nil)
 }
 
+// NextReportDelay returns how long the caller should wait before the next
+// Report call so active challenges renew ahead of expiry (with a 5s margin)
+// even when the controller uses the minimum 10s MaxAge.
+func (c *Client) NextReportDelay() time.Duration {
+	if c.challenge == nil {
+		return 2 * time.Second
+	}
+	remaining := time.Until(c.challenge.ExpiresAt.Add(-5 * time.Second))
+	if remaining < time.Second {
+		return time.Second
+	}
+	if remaining > 10*time.Second {
+		return 10 * time.Second
+	}
+	return remaining
+}
+
 func (c *Client) observeActivation() (Manifest, Activation, error) {
 	if c.cfg.SignedActivation != nil {
 		manifest, active, err := c.cfg.SignedActivation()

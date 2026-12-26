@@ -413,7 +413,7 @@ func (s *Store) validateLocked(integrity bool) error {
 		if len(vs) > l.MaxVersionsPerPolicy {
 			return ErrStateLimit
 		}
-		if p.Version <= 0 || int64(len(vs)) != p.Version || vs[p.Version] == nil || vs[p.ActiveVersion] == nil {
+		if p.Version <= 0 || int64(len(vs)) != p.Version || vs[p.Version] == nil || vs[p.ActiveVersion] == nil || (p.PreviousActiveVersion != 0 && vs[p.PreviousActiveVersion] == nil) {
 			return errors.New("missing policy revision")
 		}
 		for n, v := range vs {

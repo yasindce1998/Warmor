@@ -30,7 +30,7 @@ func hashInRoot(root *os.Root, name string) (*BinaryHash, error) {
 	}
 	// os.Root refuses to leave the root even if the tree changes between
 	// resolution and open.
-	f, err := root.Open(resolved)
+	f, err := openInRootNoBlock(root, resolved)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
