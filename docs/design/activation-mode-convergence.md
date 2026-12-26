@@ -44,7 +44,8 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 All refusal guards remain intact until the corresponding combined VM gate passes:
 
 1. **Signed fleet assignments + atomic generations**
-   - Wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract (no second pointer/store transaction).
+   - `signedPolicyManager.update` (`cmd/warmor-daemon/signedpolicy.go`) now retains the staged revision directory when `activate` returns `ErrActivationPending` (verified by `signedpolicy_pending_test.go`).
+   - Next: wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract (no second pointer/store transaction).
    - Required VM acceptance: crash/power-loss before pointer flip (old stays live), after pointer flip before store write (retry resolves same immutable revision; restart loads last durable store), and replay-mark monotonicity across retry.
 2. **Signed controller publication + atomic generations**
    - Replace `controllerFault` on rollback failure with atomic-generation staging (rejected candidate never mutates the live map), keeping `AuditMode` enforced until enforce-mode qualification finishes.
