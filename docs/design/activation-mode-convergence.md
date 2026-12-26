@@ -44,10 +44,13 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 All refusal guards remain intact until the corresponding combined VM gate passes:
 
 1. **Signed fleet assignments + atomic generations**
-   - `signedPolicyManager.update` (`cmd/warmor-daemon/signedpolicy.go`) now retains the staged revision directory when `activate` returns `ErrActivationPending` (verified by `signedpolicy_pending_test.go`).
+   - `signedPolicyManager.update` (`cmd/warmor-daemon/signedpolicy.go`) now retains the staged revision directory when `activate` returns `ErrActivationPending`, tracks it in `m.pending`, and retries the original immutable revision before staging any new assignment (verified by `signedpolicy_pending_test.go`).
    - Next: wire `agentstore` sole-store persistence to the idempotent `durableCommit` retry contract (no second pointer/store transaction).
    - Required VM acceptance: crash/power-loss before pointer flip (old stays live), after pointer flip before store write (retry resolves same immutable revision; restart loads last durable store), and replay-mark monotonicity across retry.
 2. **Signed controller publication + atomic generations**
+   - Audit of `cmd/warmor-daemon/controller_publication_linux.go` findings:
+     - `commit(v)` now captures `trust := m.trust` by value so a deferred retry cannot observe a later `m.install()`.
+     - `reconcileLocked` does not yet track a pending `ErrActivationPending` revision across reconcile ticks (it would re-read the projection and pass a different `publication.Verified` value), nor does it latch `m.blocked` on `ErrActivationPending`. Both must be wired before lifting the `resolveActivationMode` refusal guard.
    - Replace `controllerFault` on rollback failure with atomic-generation staging (rejected candidate never mutates the live map), keeping `AuditMode` enforced until enforce-mode qualification finishes.
    - Required VM acceptance: invalid candidate rejection, stale publication refusal, and fresh receipt quorum across atomic swap + restart.
 3. **Supervised policy host + signed assignments**
