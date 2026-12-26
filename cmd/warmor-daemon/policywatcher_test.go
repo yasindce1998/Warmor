@@ -171,3 +171,21 @@ func TestSeedPolicyFile(t *testing.T) {
 		}
 	})
 }
+
+func TestPolicyWatcher_BoundedHashing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "policy.wasm")
+	writeFile(t, path, "12345")
+	if _, err := hashFileLimited(path, 5); err != nil {
+		t.Fatalf("exact-limit file rejected: %v", err)
+	}
+	if _, err := hashFileLimited(path, 4); err == nil {
+		t.Fatal("oversized file accepted by hashFileLimited")
+	}
+
+	// Oversized sidecar signature must be rejected by policyContentIdentity.
+	writeFile(t, path+".sig", string(make([]byte, 4097)))
+	if _, err := policyContentIdentity(path); err == nil {
+		t.Fatal("oversized signature sidecar accepted by policyContentIdentity")
+	}
+}

@@ -123,10 +123,23 @@ func main() {
 	runDaemon(nil)
 }
 
+func validateDaemonIntervals(stats, poll time.Duration) error {
+	if stats <= 0 {
+		return fmt.Errorf("--stats-interval must be positive (got %v)", stats)
+	}
+	if poll <= 0 {
+		return fmt.Errorf("--poll-interval must be positive (got %v)", poll)
+	}
+	return nil
+}
+
 // runDaemon runs the enforcer until a shutdown signal arrives or stop is
 // closed (the Windows service manager's stop request).
 func runDaemon(stop <-chan struct{}) {
 	if err := validateControllerPublicationFlags(); err != nil {
+		daemonFatal(err)
+	}
+	if err := validateDaemonIntervals(*statsInterval, *pollInterval); err != nil {
 		daemonFatal(err)
 	}
 	if *controllerEnroll != 0 {

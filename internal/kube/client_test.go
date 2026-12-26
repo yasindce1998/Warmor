@@ -191,3 +191,17 @@ func TestClient_WatchEndsOnContextCancel(t *testing.T) {
 		t.Errorf("watch after cancel = %v, want context.Canceled", err)
 	}
 }
+
+func TestInClusterBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		host, port, want string
+	}{
+		{"10.96.0.1", "443", "https://10.96.0.1:443"},
+		{"fd00::1", "443", "https://[fd00::1]:443"},
+		{"kubernetes.default.svc", "6443", "https://kubernetes.default.svc:6443"},
+	} {
+		if got := inClusterBaseURL(tc.host, tc.port); got != tc.want {
+			t.Errorf("inClusterBaseURL(%q, %q) = %q, want %q", tc.host, tc.port, got, tc.want)
+		}
+	}
+}

@@ -70,10 +70,14 @@ func InClusterConfig() (cfg *Config, ok bool) {
 		return strings.TrimSpace(string(b)), nil
 	}
 	return &Config{
-		BaseURL: "https://" + host + ":" + port,
+		BaseURL: inClusterBaseURL(host, port),
 		Token:   token,
 		TLS:     tlsCfg,
 	}, true
+}
+
+func inClusterBaseURL(host, port string) string {
+	return "https://" + net.JoinHostPort(host, port)
 }
 
 // PodNamespace returns the namespace the pod runs in ("default" when
