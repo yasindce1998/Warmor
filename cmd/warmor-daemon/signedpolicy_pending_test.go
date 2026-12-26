@@ -143,3 +143,60 @@ func TestSignedPolicyUpdate_RetriesPendingBeforeNewAssignment(t *testing.T) {
 		t.Fatalf("expected m.pending cleared after same-assignment retry")
 	}
 }
+
+func TestSignedPolicyUpdate_DrainPendingAfterDurableCommitIsRetryable(t *testing.T) {
+	f := newSignedFixture(t)
+	d := f.base
+	b := f.bundle(t, d, 0)
+	a := signedAssignmentFromBundle(d, b)
+
+	// Simulate atomic generation: commit() writes agentstore durably, then drain returns ErrActivationPending.
+	commitCalls := 0
+	var committedHook func() error
+	err := f.m.update(a, b.WASM, func(_ string, _ assignment.Policy, commit func() error) error {
+		committedHook = commit
+		commitCalls++
+		if cErr := commit(); cErr != nil {
+			return cErr
+		}
+		return errors.Join(enforcer.ErrActivationPending, errors.New("drain timeout"))
+	})
+	if !errors.Is(err, enforcer.ErrActivationPending) {
+		t.Fatalf("expected ErrActivationPending, got %v", err)
+	}
+	if f.m.fatal != nil {
+		t.Fatalf("drain-pending after durable commit must not latch fatal: %v", f.m.fatal)
+	}
+	if f.m.pending == nil || !f.m.pending.committed {
+		t.Fatalf("expected pending committed revision retained, got %+v", f.m.pending)
+	}
+
+	// Retry finishes drain without re-invoking the durable store commit.
+	reused := false
+	err = f.m.update(a, b.WASM, func(_ string, _ assignment.Policy, commit func() error) error {
+		reused = commit != nil && committedHook != nil
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("expected drain retry to succeed, got %v", err)
+	}
+	if !reused || commitCalls != 1 || f.m.pending != nil || f.m.fatal != nil {
+		t.Fatalf("unexpected recovery state: reused=%v commitCalls=%d pending=%v fatal=%v", reused, commitCalls, f.m.pending, f.m.fatal)
+	}
+
+	// Non-pending failure after durable commit must still latch m.fatal fail-closed.
+	d2 := f.base
+	d2.Policy.Version = 2
+	d2.Sequence = 2
+	b2 := f.bundle(t, d2, 1)
+	a2 := signedAssignmentFromBundle(d2, b2)
+	err = f.m.update(a2, b2.WASM, func(_ string, _ assignment.Policy, commit func() error) error {
+		if cErr := commit(); cErr != nil {
+			return cErr
+		}
+		return errors.New("userspace swap failure")
+	})
+	if err == nil || f.m.fatal == nil {
+		t.Fatalf("expected non-pending failure after durable commit to latch fatal, got err=%v fatal=%v", err, f.m.fatal)
+	}
+}
