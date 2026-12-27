@@ -179,7 +179,9 @@ spec:
               # SYS_ADMIN remains a legacy-kernel compatibility fallback;
               # validate the isolated capability matrix before reducing it.
               add:
+                {{- if not .Values.daemon.dropSysAdmin }}
                 - SYS_ADMIN
+                {{- end }}
                 - BPF
                 - PERFMON
                 {{- if not .Values.daemon.auditMode }}

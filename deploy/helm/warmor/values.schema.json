@@ -27,7 +27,7 @@
         "metricsBindAddress": {"type": "string", "pattern": "^[0-9a-fA-F:.]*$"},
         "auditMode": {"type": "boolean"}, "lsmEnforce": {"type": "boolean"},
         "requireLSM": {"type": "boolean"}, "defaultDeny": {"type": "boolean"},
-        "confirmNodeWidePolicy": {"type": "boolean"},
+        "confirmNodeWidePolicy": {"type": "boolean"}, "dropSysAdmin": {"type": "boolean"},
         "cgroupFilter": {"type": "string", "pattern": "^$|^auto$|^/[^,]+(,/[^,]+)*$"},
         "cgroupReconcileInterval": {"$ref": "#/definitions/duration"}
       }

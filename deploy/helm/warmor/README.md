@@ -79,6 +79,7 @@ no `cargo`.
 | `daemon.cgroupFilter` | `auto` | Continuously discover exact pod/descendant container IDs; empty sets cover nobody. Explicit paths are exact IDs, not recursive selectors |
 | `daemon.cgroupReconcileInterval` | `1s` | Polling lag before new cgroups are covered |
 | `daemon.confirmNodeWidePolicy` | `false` | Required to disable audit or watch all namespaces; auto scope includes Warmor/system pods |
+| `daemon.dropSysAdmin` | `false` | Opt-in minimal capability profile for Linux ≥5.8: drops `SYS_ADMIN` while keeping `BPF`, `PERFMON` (and `KILL` in enforce mode) |
 | `daemon.metricsBindAddress` | `""` | All interfaces by default; loopback breaks kubelet HTTP probes |
 | `hostPaths.cgroup` / `.cgroupMount` / `.kernel` | `/sys/fs/cgroup` / `/host/sys/fs/cgroup` / `/sys/kernel` | Host cgroup/kernel sources and container cgroup mount passed to the daemon |
 | `policy.existingConfigMap` | `""` | ConfigMap (with a `policy.wasm` key) mounted over `/etc/warmor`; empty = use the policy baked into the image |

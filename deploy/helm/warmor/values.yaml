@@ -33,6 +33,10 @@ daemon:
   cgroupFilter: "auto"
   cgroupReconcileInterval: 1s
   confirmNodeWidePolicy: false
+  # Opt-in minimal capability profile for Linux >=5.8: omit CAP_SYS_ADMIN and
+  # retain CAP_BPF + CAP_PERFMON (plus CAP_KILL when auditMode is false).
+  # Validate on target kernels before enabling.
+  dropSysAdmin: false
 
 hostPaths:
   cgroup: /sys/fs/cgroup
