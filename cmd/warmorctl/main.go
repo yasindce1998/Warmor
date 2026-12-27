@@ -23,12 +23,26 @@ func main() {
 		*jwtToken = os.Getenv("WARMOR_TOKEN")
 	}
 
-	tlsCfg, err := loadTLSConfig(*caCert, *clientCrt, *clientKey)
+	args := flag.Args()
+	// Avoid requiring TLS client certs for local-only subcommands.
+	needsAPI := len(args) == 0 || (args[0] != "version" && args[0] != "probe")
+	if needsAPI {
+		tlsCfg, err := loadTLSConfig(*caCert, *clientCrt, *clientKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		apiTLSConfig = tlsCfg
+	}
+
+	handled, err := runCLI(args, os.Stdout, os.Stderr, *serverURL, *jwtToken, runDefaultProbe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	apiTLSConfig = tlsCfg
+	if handled {
+		return
+	}
 
 	p := tea.NewProgram(
 		newApp(*serverURL, *jwtToken),

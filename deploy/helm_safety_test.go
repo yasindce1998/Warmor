@@ -775,3 +775,37 @@ func TestHelmControllerEmitEvents(t *testing.T) {
 		t.Fatalf("missing emitEvents wiring: role=%v clusterRole=%v arg=%v", foundRole, foundClusterRole, foundArg)
 	}
 }
+
+func TestHelmDropSysAdmin(t *testing.T) {
+	capsFor := func(sets ...string) []string {
+		for _, doc := range renderChart(t, sets...) {
+			if doc["kind"] != "DaemonSet" {
+				continue
+			}
+			pod := object(doc, "spec", "template", "spec")
+			c := contractValue[map[string]interface{}](t, "container", contractValue[[]interface{}](t, "containers", pod["containers"])[0])
+			raw := contractValue[[]interface{}](t, "caps", object(c, "securityContext", "capabilities")["add"])
+			out := make([]string, len(raw))
+			for i, v := range raw {
+				out[i] = fmt.Sprint(v)
+			}
+			return out
+		}
+		t.Fatal("DaemonSet not rendered")
+		return nil
+	}
+
+	def := strings.Join(capsFor(), ",")
+	if !strings.Contains(def, "SYS_ADMIN") || !strings.Contains(def, "BPF") || !strings.Contains(def, "PERFMON") {
+		t.Fatalf("default caps unexpected: %s", def)
+	}
+	minimal := strings.Join(capsFor("daemon.dropSysAdmin=true", "daemon.auditMode=false", "daemon.confirmNodeWidePolicy=true"), ",")
+	if strings.Contains(minimal, "SYS_ADMIN") {
+		t.Fatalf("SYS_ADMIN should be dropped when dropSysAdmin=true: %s", minimal)
+	}
+	for _, want := range []string{"BPF", "PERFMON", "KILL"} {
+		if !strings.Contains(minimal, want) {
+			t.Fatalf("minimal enforce caps missing %s: %s", want, minimal)
+		}
+	}
+}
