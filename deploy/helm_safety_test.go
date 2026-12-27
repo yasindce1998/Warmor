@@ -742,3 +742,36 @@ func TestHelmControllerLeaderElection(t *testing.T) {
 		})
 	}
 }
+
+func TestHelmControllerEmitEvents(t *testing.T) {
+	var foundRole, foundClusterRole, foundArg bool
+	for _, doc := range renderChart(t,
+		"controller.enabled=true",
+		"controller.emitEvents=true",
+		"controller.watchAllNamespaces=true",
+		"daemon.confirmNodeWidePolicy=true",
+	) {
+		switch doc["kind"] {
+		case "Role", "ClusterRole":
+			for _, item := range contractValue[[]interface{}](t, "rules", doc["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				if fmt.Sprint(rule["resources"]) == "[events]" && fmt.Sprint(rule["verbs"]) == "[create]" {
+					if doc["kind"] == "Role" {
+						foundRole = true
+					} else {
+						foundClusterRole = true
+					}
+				}
+			}
+		case "Deployment":
+			pod := object(doc, "spec", "template", "spec")
+			c := contractValue[map[string]interface{}](t, "container", contractValue[[]interface{}](t, "containers", pod["containers"])[0])
+			if strings.Contains(fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"])), "--emit-events") {
+				foundArg = true
+			}
+		}
+	}
+	if !foundRole || !foundClusterRole || !foundArg {
+		t.Fatalf("missing emitEvents wiring: role=%v clusterRole=%v arg=%v", foundRole, foundClusterRole, foundArg)
+	}
+}

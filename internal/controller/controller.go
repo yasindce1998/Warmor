@@ -63,6 +63,9 @@ type Options struct {
 	ResyncPeriod time.Duration
 	// CompileTimeout bounds builds, including Rust toolchain checks.
 	CompileTimeout time.Duration
+	// EmitEvents posts best-effort core/v1 Events on WarmorPolicy status
+	// transitions so kubectl describe surfaces sanitized reasons/messages.
+	EmitEvents bool
 }
 
 // Controller watches WarmorPolicy resources and keeps the effective
@@ -803,6 +806,7 @@ func (c *Controller) updateStatus(ctx context.Context, cr *WarmorPolicy, desired
 	if err := c.kube.Update(ctx, path, body, nil); err != nil {
 		return err
 	}
+	c.emitStatusEvent(ctx, cr, desired)
 	return nil
 }
 

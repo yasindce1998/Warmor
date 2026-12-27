@@ -42,6 +42,7 @@ var (
 	leaderLeaseDuration = flag.Duration("leader-election-lease-duration", controller.DefaultLeaseDuration, "Duration non-leader candidates wait before taking over an expired Lease")
 	leaderRenewDeadline = flag.Duration("leader-election-renew-deadline", controller.DefaultRenewDeadline, "Duration the active leader retries Lease renewal before stepping down")
 	leaderRetryPeriod   = flag.Duration("leader-election-retry-period", controller.DefaultRetryPeriod, "Interval between Lease acquire/renew attempts")
+	emitEvents          = flag.Bool("emit-events", false, "Emit sanitized best-effort core/v1 Events on WarmorPolicy status transitions (requires events create RBAC)")
 	showVersion         = flag.Bool("version", false, "Print version and exit")
 )
 
@@ -124,6 +125,7 @@ func main() {
 		CacheDir:           *cacheDir,
 		ResyncPeriod:       *resyncPeriod,
 		CompileTimeout:     *compileTimeout,
+		EmitEvents:         *emitEvents,
 	}
 	api := kube.New(cfg)
 	ctl := controller.New(api, opts)

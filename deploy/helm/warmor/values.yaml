@@ -74,6 +74,9 @@ controller:
     leaseDuration: 15s
     renewDeadline: 10s
     retryPeriod: 2s
+  # Emit sanitized best-effort core/v1 Events on WarmorPolicy status
+  # transitions so kubectl describe shows reasons/messages.
+  emitEvents: false
   # Experimental node-wide Linux audit mode. Independently provision both
   # checkpoint directories and their trust files before enabling this mode.
   signedPublication:

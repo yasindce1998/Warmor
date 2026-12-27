@@ -50,6 +50,7 @@
             "retryPeriod": {"$ref": "#/definitions/duration"}
           }
         },
+        "emitEvents": {"type": "boolean"},
         "image": {"$ref": "#/definitions/image"},
         "signedPublication": {
           "type": "object", "additionalProperties": false,
