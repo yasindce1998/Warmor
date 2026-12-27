@@ -254,6 +254,13 @@ a current `View.Lookup` or positive node receipt alone does not establish either
 ordering. Verify actual nonroot outcomes for independently observed selected,
 unrelated and host tasks before making selector status depend on the routing path.
 
+`ActionLease` and `CommitFence` in `internal/workload/coordinator/commit.go`
+provide the preparation-only userspace barrier for both orderings (revalidating
+epoch, manifest digest, `View` freshness, identity lifetime, and selection digest
+before running action/writeback, and retiring writeback on `Revoke` after any
+in-flight commit completes). They are not wired into the daemon, controller, or
+kernel and do not change `spec.selector` `Pending` status.
+
 Coordinator tests use test-owned TLS HTTP, Unix fake gRPC servers, and proc/cgroup
 fixtures only. Fixture construction bypasses filesystem-superblock checks
 internally; there is no exported production bypass. The observation test below
