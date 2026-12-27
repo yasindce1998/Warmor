@@ -24,18 +24,25 @@ import (
 )
 
 var (
-	kubeconfig        = flag.String("kubeconfig", "", "Kubeconfig path (defaults to the in-cluster service account config; also try $KUBECONFIG or ~/.kube/config)")
-	namespace         = flag.String("namespace", "", "Namespace whose WarmorPolicies are watched (empty: the namespace this pod runs in; \"*\": all namespaces — see --all-namespaces)")
-	allNamespaces     = flag.Bool("all-namespaces", false, "Watch WarmorPolicies in every namespace and merge them into one node-wide policy (single-tenant clusters only: any namespace can then affect every node)")
-	configMapName     = flag.String("configmap-name", "warmor-effective-policy", "Name of the ConfigMap the compiled effective policy is published to")
-	configMapNS       = flag.String("configmap-namespace", "", "Namespace of the policy ConfigMap (default: the namespace this pod runs in)")
-	policyName        = flag.String("policy-name", "warmor-effective", "Name recorded in the compiled effective policy")
-	defaultPolicyPath = flag.String("default-policy", "/etc/warmor-controller/default-policy.wasm", "Compiled policy synced while no WarmorPolicy exists (the cluster's baked default)")
-	cacheDir          = flag.String("cache-dir", "/var/lib/warmor-controller/cache", "Directory caching compiled policies across restarts (empty: no cache)")
-	resyncPeriod      = flag.Duration("resync-period", 10*time.Minute, "Re-reconcile this often even without events, healing out-of-band edits to the policy ConfigMap (0 disables)")
-	compileTimeout    = flag.Duration("compile-timeout", 2*time.Minute, "Maximum time allowed for one policy compilation (must be positive)")
-	metricsAddress    = flag.String("metrics-address", ":9091", "Controller metrics/probes listener; readiness means recent local reconciliation, not node application")
-	showVersion       = flag.Bool("version", false, "Print version and exit")
+	kubeconfig          = flag.String("kubeconfig", "", "Kubeconfig path (defaults to the in-cluster service account config; also try $KUBECONFIG or ~/.kube/config)")
+	namespace           = flag.String("namespace", "", "Namespace whose WarmorPolicies are watched (empty: the namespace this pod runs in; \"*\": all namespaces — see --all-namespaces)")
+	allNamespaces       = flag.Bool("all-namespaces", false, "Watch WarmorPolicies in every namespace and merge them into one node-wide policy (single-tenant clusters only: any namespace can then affect every node)")
+	configMapName       = flag.String("configmap-name", "warmor-effective-policy", "Name of the ConfigMap the compiled effective policy is published to")
+	configMapNS         = flag.String("configmap-namespace", "", "Namespace of the policy ConfigMap (default: the namespace this pod runs in)")
+	policyName          = flag.String("policy-name", "warmor-effective", "Name recorded in the compiled effective policy")
+	defaultPolicyPath   = flag.String("default-policy", "/etc/warmor-controller/default-policy.wasm", "Compiled policy synced while no WarmorPolicy exists (the cluster's baked default)")
+	cacheDir            = flag.String("cache-dir", "/var/lib/warmor-controller/cache", "Directory caching compiled policies across restarts (empty: no cache)")
+	resyncPeriod        = flag.Duration("resync-period", 10*time.Minute, "Re-reconcile this often even without events, healing out-of-band edits to the policy ConfigMap (0 disables)")
+	compileTimeout      = flag.Duration("compile-timeout", 2*time.Minute, "Maximum time allowed for one policy compilation (must be positive)")
+	metricsAddress      = flag.String("metrics-address", ":9091", "Controller metrics/probes listener; readiness means recent local reconciliation, not node application")
+	leaderElection      = flag.Bool("leader-election", false, "Enable coordination.k8s.io/v1 Lease leader election for active-passive controller replicas (incompatible with signed publication)")
+	leaderLeaseNS       = flag.String("leader-election-namespace", "", "Namespace for the leader election Lease (default: --configmap-namespace)")
+	leaderLeaseName     = flag.String("leader-election-name", controller.DefaultLeaseName, "Name of the leader election Lease")
+	leaderIdentity      = flag.String("leader-election-id", "", "Unique holder identity for leader election (default: $POD_NAME or hostname)")
+	leaderLeaseDuration = flag.Duration("leader-election-lease-duration", controller.DefaultLeaseDuration, "Duration non-leader candidates wait before taking over an expired Lease")
+	leaderRenewDeadline = flag.Duration("leader-election-renew-deadline", controller.DefaultRenewDeadline, "Duration the active leader retries Lease renewal before stepping down")
+	leaderRetryPeriod   = flag.Duration("leader-election-retry-period", controller.DefaultRetryPeriod, "Interval between Lease acquire/renew attempts")
+	showVersion         = flag.Bool("version", false, "Print version and exit")
 )
 
 func main() {
@@ -53,6 +60,9 @@ func main() {
 
 	if err := validateSigningFlags(); err != nil {
 		log.Fatal(err)
+	}
+	if *leaderElection && signingConfigured() {
+		log.Fatal("--leader-election cannot be combined with signed publication (node-pinned hostPath ledger requires a single writer)")
 	}
 	cfg := loadConfig()
 	if (*receiptsEnabled || signingConfigured()) && (!strings.HasPrefix(cfg.BaseURL, "https://") || (cfg.TLS != nil && cfg.TLS.InsecureSkipVerify)) {
@@ -74,6 +84,34 @@ func main() {
 	cmNamespace := *configMapNS
 	if cmNamespace == "" {
 		cmNamespace = podNamespace
+	}
+
+	var leaderCfg controller.LeaderElectionConfig
+	if *leaderElection {
+		leaseNS := *leaderLeaseNS
+		if leaseNS == "" {
+			leaseNS = cmNamespace
+		}
+		id := *leaderIdentity
+		if id == "" {
+			id = os.Getenv("POD_NAME")
+		}
+		if id == "" {
+			if host, err := os.Hostname(); err == nil {
+				id = host
+			}
+		}
+		leaderCfg = controller.LeaderElectionConfig{
+			Namespace:     leaseNS,
+			Name:          *leaderLeaseName,
+			Identity:      id,
+			LeaseDuration: *leaderLeaseDuration,
+			RenewDeadline: *leaderRenewDeadline,
+			RetryPeriod:   *leaderRetryPeriod,
+		}
+		if err := leaderCfg.Validate(); err != nil {
+			log.Fatalf("leader election: %v", err)
+		}
 	}
 
 	opts := controller.Options{
@@ -145,10 +183,21 @@ func main() {
 		}
 	}()
 
-	log.Printf("WarmorPolicy controller starting: watching %s, publishing %s/%s",
-		namespaceLabel(targetNamespace), cmNamespace, *configMapName)
-	if err := ctl.Run(ctx); err != nil && ctx.Err() == nil {
-		log.Fatalf("controller: %v", err)
+	if *leaderElection {
+		leaderCfg.OnLeadingChanged = func(isLeader bool) {
+			ctl.SetLeaderState(true, isLeader)
+		}
+		log.Printf("WarmorPolicy controller starting with leader election (%s/%s as %s): watching %s, publishing %s/%s",
+			leaderCfg.Namespace, leaderCfg.Name, leaderCfg.Identity, namespaceLabel(targetNamespace), cmNamespace, *configMapName)
+		if err := controller.RunWithLeaderElection(ctx, api, leaderCfg, ctl.Run); err != nil && ctx.Err() == nil {
+			log.Fatalf("controller leader election: %v", err)
+		}
+	} else {
+		log.Printf("WarmorPolicy controller starting: watching %s, publishing %s/%s",
+			namespaceLabel(targetNamespace), cmNamespace, *configMapName)
+		if err := ctl.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Fatalf("controller: %v", err)
+		}
 	}
 	log.Println("controller stopped")
 }

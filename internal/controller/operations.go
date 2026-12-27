@@ -13,13 +13,30 @@ import (
 // operations describes this process's reconcile loop, never node activation.
 // It intentionally contains no policy operands, resource names or API errors.
 type operations struct {
-	mu          sync.RWMutex
-	lastSuccess time.Time
-	lastOK      bool
-	stopped     bool
-	successes   uint64
-	failures    uint64
-	duration    time.Duration
+	mu            sync.RWMutex
+	lastSuccess   time.Time
+	lastOK        bool
+	stopped       bool
+	leaderEnabled bool
+	isLeader      bool
+	successes     uint64
+	failures      uint64
+	duration      time.Duration
+}
+
+// SetLeaderState records whether leader election is enabled and whether this
+// controller instance currently holds the leader lease.
+func (c *Controller) SetLeaderState(enabled, isLeader bool) {
+	c.operations.mu.Lock()
+	defer c.operations.mu.Unlock()
+	c.operations.leaderEnabled = enabled
+	c.operations.isLeader = isLeader
+}
+
+func (c *Controller) isStandby() bool {
+	c.operations.mu.RLock()
+	defer c.operations.mu.RUnlock()
+	return c.operations.leaderEnabled && !c.operations.isLeader
 }
 
 func (o *operations) record(now time.Time, duration time.Duration, err error) {
@@ -71,6 +88,14 @@ func (c *Controller) Handler() http.Handler {
 		}
 		return 0
 	}))
+	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "warmor_controller_is_leader", Help: "1 when this controller holds the leader lease (or leader election is disabled), 0 when standby.",
+	}, func() float64 {
+		if c.isStandby() {
+			return 0
+		}
+		return 1
+	}))
 	for _, result := range []string{"success", "error"} {
 		registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
 			Name: "warmor_controller_reconciliations_total", Help: "Completed local reconciliations by result.",
@@ -107,6 +132,10 @@ func (c *Controller) Handler() http.Handler {
 		_, _ = w.Write([]byte("OK\n"))
 	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) {
+		if c.isStandby() {
+			_, _ = w.Write([]byte("STANDBY (not leader, not node application)\n"))
+			return
+		}
 		if err := c.ReadinessCheck(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return

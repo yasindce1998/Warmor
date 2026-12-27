@@ -233,4 +233,22 @@ suffixed resources remain distinguishable for long release names.
 {{- if and .Values.controller.watchAllNamespaces (not .Values.daemon.confirmNodeWidePolicy) -}}
 {{- fail "watchAllNamespaces requires daemon.confirmNodeWidePolicy=true (admin-only single-tenant mode)" -}}
 {{- end -}}
+{{- if gt (int .Values.controller.replicas) 1 -}}
+{{- if not .Values.controller.enabled -}}
+{{- fail "controller.replicas > 1 requires controller.enabled" -}}
+{{- end -}}
+{{- if not .Values.controller.leaderElection.enabled -}}
+{{- fail "controller.replicas > 1 requires controller.leaderElection.enabled=true" -}}
+{{- end -}}
+{{- if .Values.controller.nodeReceipts.enabled -}}
+{{- fail "controller.replicas > 1 cannot be combined with controller.nodeReceipts.enabled (receipts are collected on a single receiver)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.controller.leaderElection.enabled .Values.controller.signedPublication.enabled -}}
+{{- fail "controller.leaderElection cannot be combined with controller.signedPublication (node-pinned hostPath ledger requires a single writer)" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "warmor.leaderLeaseName" -}}
+{{- include "warmor.fullnameWithSuffix" (dict "root" (include "warmor.fullname" .) "suffix" "-leader") -}}
 {{- end -}}

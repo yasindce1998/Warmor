@@ -39,7 +39,18 @@
     "controller": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}, "image": {"$ref": "#/definitions/image"},
+        "enabled": {"type": "boolean"},
+        "replicas": {"type": "integer", "minimum": 1},
+        "leaderElection": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "leaseDuration": {"$ref": "#/definitions/duration"},
+            "renewDeadline": {"$ref": "#/definitions/duration"},
+            "retryPeriod": {"$ref": "#/definitions/duration"}
+          }
+        },
+        "image": {"$ref": "#/definitions/image"},
         "signedPublication": {
           "type": "object", "additionalProperties": false,
           "properties": {

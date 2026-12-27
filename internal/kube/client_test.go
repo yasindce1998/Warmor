@@ -205,3 +205,21 @@ func TestInClusterBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusErrorConflictHelpers(t *testing.T) {
+	if !IsConflict(&StatusError{Code: http.StatusConflict, Reason: "Conflict"}) {
+		t.Fatal("expected IsConflict true for 409 Conflict")
+	}
+	if !IsConflict(&StatusError{Code: http.StatusConflict, Reason: "AlreadyExists"}) {
+		t.Fatal("expected IsConflict true for 409 AlreadyExists")
+	}
+	if IsConflict(&StatusError{Code: http.StatusNotFound}) {
+		t.Fatal("expected IsConflict false for 404")
+	}
+	if !IsAlreadyExists(&StatusError{Code: http.StatusConflict, Reason: "AlreadyExists"}) {
+		t.Fatal("expected IsAlreadyExists true for 409 AlreadyExists")
+	}
+	if IsAlreadyExists(&StatusError{Code: http.StatusConflict, Reason: "Conflict"}) {
+		t.Fatal("expected IsAlreadyExists false for 409 Conflict")
+	}
+}
