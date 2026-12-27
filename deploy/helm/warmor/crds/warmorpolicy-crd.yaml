@@ -48,6 +48,11 @@ spec:
                 - version
                 - rules
                 - defaultAction
+              x-kubernetes-validations:
+                - rule: "size(self.name) > 0"
+                  message: "spec.name must not be empty"
+                - rule: "self.rules.all(r, size(r.name) > 0)"
+                  message: "every rule in spec.rules must have a non-empty name"
               properties:
                 name:
                   type: string

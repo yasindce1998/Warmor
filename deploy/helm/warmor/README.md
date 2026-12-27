@@ -108,9 +108,10 @@ no `cargo`.
 | `webhook.existingSecret` / `.caBundle` | `""` | Operator-provisioned `tls.crt`/`tls.key` Secret and base64 PEM CA when cert-manager is not used |
 | `webhook.certManager.enabled` / `.issuerRef` | `false` / `{}` | Issue and inject the webhook certificate with cert-manager; mutually exclusive with `webhook.existingSecret` |
 | `podDisruptionBudget.enabled` / `.minAvailable` | `false` / `1` | Optional integer floor for daemon pods during Eviction API requests |
+| `networkPolicy.*` | enabled | Optional `metricsFrom`, `webhookFrom`, `apiServerCIDRs`, `daemonEgressCIDRs`, and `extraEgress` selectors; empty lists keep existing default reachability |
 | `serviceMonitor.*` | disabled | Prometheus Operator ServiceMonitor |
 | `grafana.dashboardEnabled` | `false` | ConfigMap with the Grafana dashboard |
-| `alerting.*` | disabled | PrometheusRule with deny-rate, daemon-down, error-rate, loader-failure, dropped-events, WASM-error and map-sync alerts |
+| `alerting.*` | disabled | PrometheusRule with deny-rate, daemon-down, error-rate, loader-failure, dropped-events, WASM-error, map-sync, and (when `controller.enabled`) controller readiness/reconcile alerts |
 
 DaemonSets have no `scale` subresource, so a disruption budget cannot use
 `maxUnavailable` or a percentage. The chart no longer creates a budget by

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -515,5 +516,130 @@ func TestHelmSignedPublicationSeparatesSignerAndProjection(t *testing.T) {
 	}
 	if !foundFencedRole {
 		t.Fatal("missing fenced ConfigMap role")
+	}
+}
+
+func TestHelmNetworkPolicySelectors(t *testing.T) {
+	sets := []string{
+		"controller.enabled=true",
+		"webhook.enabled=true",
+		"webhook.existingSecret=webhook-tls",
+		"webhook.caBundle=dGVzdC1jYQ==",
+		"networkPolicy.metricsFrom[0].namespaceSelector.matchLabels.name=monitoring",
+		"networkPolicy.webhookFrom[0].namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=kube-system",
+		"networkPolicy.apiServerCIDRs[0]=10.96.0.1/32",
+		"networkPolicy.daemonEgressCIDRs[0]=10.96.0.1/32",
+	}
+	var foundDaemon, foundController bool
+	for _, doc := range renderChart(t, sets...) {
+		if doc["kind"] != "NetworkPolicy" {
+			continue
+		}
+		name := fmt.Sprint(object(doc, "metadata")["name"])
+		spec := object(doc, "spec")
+		switch name {
+		case "safety-warmor":
+			foundDaemon = true
+			ingress := contractValue[[]interface{}](t, "daemon ingress", spec["ingress"])
+			inRule := contractValue[map[string]interface{}](t, "daemon ingress[0]", ingress[0])
+			if _, ok := inRule["from"]; !ok {
+				t.Fatalf("daemon metrics ingress missing from selector: %v", inRule)
+			}
+			egress := contractValue[[]interface{}](t, "daemon egress", spec["egress"])
+			foundCIDR := false
+			for _, item := range egress {
+				rule := contractValue[map[string]interface{}](t, "daemon egress rule", item)
+				if _, ok := rule["to"]; ok && strings.Contains(fmt.Sprint(rule["to"]), "10.96.0.1/32") {
+					foundCIDR = true
+				}
+			}
+			if !foundCIDR {
+				t.Fatalf("daemon egress missing daemonEgressCIDRs restriction: %v", egress)
+			}
+		case "safety-warmor-controller":
+			foundController = true
+			ingress := contractValue[[]interface{}](t, "controller ingress", spec["ingress"])
+			if len(ingress) < 2 {
+				t.Fatalf("expected metrics and webhook ingress rules, got %d", len(ingress))
+			}
+			metricsRule := contractValue[map[string]interface{}](t, "controller metrics rule", ingress[0])
+			if !strings.Contains(fmt.Sprint(metricsRule["from"]), "monitoring") {
+				t.Fatalf("controller metrics ingress missing metricsFrom: %v", metricsRule)
+			}
+			webhookRule := contractValue[map[string]interface{}](t, "controller webhook rule", ingress[1])
+			if !strings.Contains(fmt.Sprint(webhookRule["from"]), "kube-system") {
+				t.Fatalf("controller webhook ingress missing webhookFrom: %v", webhookRule)
+			}
+			egress := contractValue[[]interface{}](t, "controller egress", spec["egress"])
+			foundCIDR := false
+			for _, item := range egress {
+				rule := contractValue[map[string]interface{}](t, "controller egress rule", item)
+				if _, ok := rule["to"]; ok && strings.Contains(fmt.Sprint(rule["to"]), "10.96.0.1/32") {
+					foundCIDR = true
+				}
+			}
+			if !foundCIDR {
+				t.Fatalf("controller egress missing apiServerCIDRs restriction: %v", egress)
+			}
+		}
+	}
+	if !foundDaemon || !foundController {
+		t.Fatalf("missing NetworkPolicies: daemon=%v controller=%v", foundDaemon, foundController)
+	}
+}
+
+func TestHelmControllerAlertRules(t *testing.T) {
+	extractAlerts := func(docs []map[string]interface{}) map[string]bool {
+		alerts := map[string]bool{}
+		for _, doc := range docs {
+			if doc["kind"] != "PrometheusRule" {
+				continue
+			}
+			groups := contractValue[[]interface{}](t, "groups", object(doc, "spec")["groups"])
+			group := contractValue[map[string]interface{}](t, "group", groups[0])
+			for _, item := range contractValue[[]interface{}](t, "rules", group["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				alerts[fmt.Sprint(rule["alert"])] = true
+			}
+		}
+		return alerts
+	}
+
+	standalone := extractAlerts(renderChart(t, "alerting.enabled=true"))
+	if standalone["WarmorControllerNotReady"] || standalone["WarmorControllerReconcileErrors"] || standalone["WarmorControllerReconcileStale"] {
+		t.Fatalf("controller alerts should not render when controller is disabled: %v", standalone)
+	}
+	if !standalone["WarmorDaemonDown"] {
+		t.Fatalf("expected daemon alerts when alerting.enabled=true: %v", standalone)
+	}
+
+	withController := extractAlerts(renderChart(t, "alerting.enabled=true", "controller.enabled=true"))
+	for _, want := range []string{"WarmorControllerNotReady", "WarmorControllerReconcileErrors", "WarmorControllerReconcileStale"} {
+		if !withController[want] {
+			t.Fatalf("missing controller alert %s: %v", want, withController)
+		}
+	}
+}
+
+func TestChartMetadataAndCRDCELRules(t *testing.T) {
+	chartRaw, err := os.ReadFile("helm/warmor/Chart.yaml")
+	if err != nil {
+		t.Fatalf("read Chart.yaml: %v", err)
+	}
+	chartText := string(chartRaw)
+	for _, want := range []string{`appVersion: "0.4.2"`, "artifacthub.io/category: security", "artifacthub.io/license: Apache-2.0"} {
+		if !strings.Contains(chartText, want) {
+			t.Fatalf("Chart.yaml missing %q", want)
+		}
+	}
+	crdRaw, err := os.ReadFile("helm/warmor/crds/warmorpolicy-crd.yaml")
+	if err != nil {
+		t.Fatalf("read warmorpolicy-crd.yaml: %v", err)
+	}
+	crdText := string(crdRaw)
+	for _, want := range []string{"x-kubernetes-validations:", "size(self.name) > 0", "self.rules.all(r, size(r.name) > 0)"} {
+		if !strings.Contains(crdText, want) {
+			t.Fatalf("CRD missing CEL validation %q", want)
+		}
 	}
 }
