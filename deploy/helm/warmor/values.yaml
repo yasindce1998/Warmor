@@ -63,6 +63,17 @@ policy:
 # this mode.
 controller:
   enabled: false
+  # Controller replicas. Values > 1 require leaderElection.enabled=true and
+  # are incompatible with signedPublication (node-pinned ledger) and
+  # nodeReceipts (in-memory collector on a single active receiver).
+  replicas: 1
+  # Optional coordination.k8s.io/v1 Lease leader election for active-passive
+  # controller failover. Standby replicas keep serving the admission webhook.
+  leaderElection:
+    enabled: false
+    leaseDuration: 15s
+    renewDeadline: 10s
+    retryPeriod: 2s
   # Experimental node-wide Linux audit mode. Independently provision both
   # checkpoint directories and their trust files before enabling this mode.
   signedPublication:

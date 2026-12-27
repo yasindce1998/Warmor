@@ -643,3 +643,102 @@ func TestChartMetadataAndCRDCELRules(t *testing.T) {
 		}
 	}
 }
+
+func TestHelmControllerLeaderElection(t *testing.T) {
+	sets := []string{
+		"controller.enabled=true",
+		"controller.replicas=2",
+		"controller.leaderElection.enabled=true",
+		"controller.leaderElection.leaseDuration=20s",
+		"controller.leaderElection.renewDeadline=12s",
+		"controller.leaderElection.retryPeriod=3s",
+	}
+	var foundLeaseRBAC, foundDeployment bool
+	for _, doc := range renderChart(t, sets...) {
+		switch doc["kind"] {
+		case "Role":
+			if object(doc, "metadata")["name"] != "safety-warmor-controller" {
+				continue
+			}
+			for _, item := range contractValue[[]interface{}](t, "rules", doc["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				if fmt.Sprint(rule["apiGroups"]) == "[coordination.k8s.io]" && fmt.Sprint(rule["resources"]) == "[leases]" {
+					foundLeaseRBAC = fmt.Sprint(rule["verbs"]) == "[get create update]"
+				}
+			}
+		case "Deployment":
+			foundDeployment = true
+			spec := object(doc, "spec")
+			if spec["replicas"] != 2 || object(spec, "strategy")["type"] != "RollingUpdate" {
+				t.Fatalf("unexpected HA deployment spec: replicas=%v strategy=%v", spec["replicas"], spec["strategy"])
+			}
+			pod := object(spec, "template", "spec")
+			c := contractValue[map[string]interface{}](t, "container", contractValue[[]interface{}](t, "containers", pod["containers"])[0])
+			args := fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"]))
+			for _, want := range []string{
+				"--leader-election",
+				"--leader-election-namespace=default",
+				"--leader-election-name=safety-warmor-leader",
+				"--leader-election-lease-duration=20s",
+				"--leader-election-renew-deadline=12s",
+				"--leader-election-retry-period=3s",
+			} {
+				if !strings.Contains(args, want) {
+					t.Fatalf("controller args missing %q: %s", want, args)
+				}
+			}
+		}
+	}
+	if !foundLeaseRBAC || !foundDeployment {
+		t.Fatalf("missing HA resources: leaseRBAC=%v deployment=%v", foundLeaseRBAC, foundDeployment)
+	}
+
+	// Default single-writer mode must not grant Lease RBAC.
+	for _, doc := range renderChart(t, "controller.enabled=true") {
+		if doc["kind"] == "Role" && object(doc, "metadata")["name"] == "safety-warmor-controller" {
+			for _, item := range contractValue[[]interface{}](t, "rules", doc["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				if fmt.Sprint(rule["resources"]) == "[leases]" {
+					t.Fatalf("default single-writer Role should not grant leases: %v", rule)
+				}
+			}
+		}
+	}
+
+	// Invalid combinations must fail template rendering.
+	for _, bad := range []struct {
+		name string
+		sets []string
+	}{
+		{"replicas without leader election", []string{"controller.enabled=true", "controller.replicas=2"}},
+		{"leader election with signed publication", []string{
+			"controller.enabled=true", "controller.leaderElection.enabled=true",
+			"controller.signedPublication.enabled=true",
+			"controller.signedPublication.installationID=inst",
+			"controller.signedPublication.keyID=k1",
+			"controller.signedPublication.signingSecretName=sk",
+			"controller.signedPublication.controllerNode=node-a",
+			"controller.signedPublication.controllerHostPath=/var/lib/warmor/c",
+			"controller.signedPublication.daemonHostPath=/var/lib/warmor/d",
+		}},
+		{"multiple replicas with node receipts", []string{
+			"controller.enabled=true", "controller.replicas=2", "controller.leaderElection.enabled=true",
+			"controller.nodeReceipts.enabled=true", "controller.nodeReceipts.audience=a",
+			"controller.nodeReceipts.tlsSecretName=t", "controller.nodeReceipts.caConfigMapName=c",
+			"controller.nodeReceipts.requiredNodes[0]=n1",
+		}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			args := append([]string{"template", "safety", "helm/warmor"}, func() []string {
+				var out []string
+				for _, s := range bad.sets {
+					out = append(out, "--set", s)
+				}
+				return out
+			}()...)
+			if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {
+				t.Fatalf("expected helm template failure for %s, got success:\n%s", bad.name, out)
+			}
+		})
+	}
+}

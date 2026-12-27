@@ -139,6 +139,18 @@ func IsNotFound(err error) bool {
 	return ok && se.Code == http.StatusNotFound
 }
 
+// IsConflict reports whether err is a 409 Conflict from the API server.
+func IsConflict(err error) bool {
+	se, ok := err.(*StatusError)
+	return ok && se.Code == http.StatusConflict
+}
+
+// IsAlreadyExists reports whether err is a 409 Conflict caused by an existing object.
+func IsAlreadyExists(err error) bool {
+	se, ok := err.(*StatusError)
+	return ok && se.Code == http.StatusConflict && (se.Reason == "" || se.Reason == "AlreadyExists")
+}
+
 // apiError is the API server's error payload (metav1.Status shape).
 type apiError struct {
 	Message string `json:"message"`

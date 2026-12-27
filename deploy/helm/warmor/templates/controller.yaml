@@ -30,6 +30,11 @@ rules:
     {{- else }}
     verbs: ["get", "create", "update"]
     {{- end }}
+  {{- if .Values.controller.leaderElection.enabled }}
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -87,11 +92,11 @@ metadata:
     {{- include "warmor.labels" . | nindent 4 }}
     component: controller
 spec:
-  replicas: 1
-  # One writer for the effective-policy ConfigMap; a second replica
-  # would fight over it.
+  replicas: {{ .Values.controller.replicas }}
+  # Default single-writer mode uses Recreate; leader election allows
+  # RollingUpdate across active-passive replicas.
   strategy:
-    type: Recreate
+    type: {{ if .Values.controller.leaderElection.enabled }}RollingUpdate{{ else }}Recreate{{ end }}
   selector:
     matchLabels:
       {{- include "warmor.selectorLabels" . | nindent 6 }}
@@ -132,6 +137,12 @@ spec:
             # compiles, since the daemon enforces node-wide.
             - name: CARGO_HOME
               value: /var/lib/warmor-controller/cache/cargo-home
+            {{- if .Values.controller.leaderElection.enabled }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
           args:
             - "--configmap-name"
             - {{ include "warmor.effectivePolicyName" . | quote }}
@@ -144,6 +155,14 @@ spec:
             - {{ .Values.controller.resyncPeriod | quote }}
             - "--metrics-address"
             - ":9091"
+            {{- if .Values.controller.leaderElection.enabled }}
+            - "--leader-election"
+            - {{ printf "--leader-election-namespace=%s" .Release.Namespace | quote }}
+            - {{ printf "--leader-election-name=%s" (include "warmor.leaderLeaseName" .) | quote }}
+            - {{ printf "--leader-election-lease-duration=%s" .Values.controller.leaderElection.leaseDuration | quote }}
+            - {{ printf "--leader-election-renew-deadline=%s" .Values.controller.leaderElection.renewDeadline | quote }}
+            - {{ printf "--leader-election-retry-period=%s" .Values.controller.leaderElection.retryPeriod | quote }}
+            {{- end }}
             {{- if $signed.enabled }}
             - {{ printf "--publication-installation=%s" $signed.installationID | quote }}
             - {{ printf "--publication-key-id=%s" $signed.keyID | quote }}
