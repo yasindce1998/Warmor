@@ -38,13 +38,27 @@ type eventSource struct {
 // eventForStatusTransition derives a sanitized core/v1 Event from a status
 // update. It uses only the controller's own sanitized condition reasons and
 // messages, never raw policy operands or compiler stderr.
-func eventForStatusTransition(cr *WarmorPolicy, desired *WarmorPolicyStatus, now time.Time) *kubeEvent {
-	if cr == nil || desired == nil || cr.Metadata.Namespace == "" || cr.Metadata.Name == "" {
+func eventForStatusTransition(cr *WarmorPolicy, eventNamespace string, desired *WarmorPolicyStatus, now time.Time) *kubeEvent {
+	if cr == nil || desired == nil || cr.Metadata.Name == "" {
 		return nil
+	}
+	clusterScoped := isClusterScoped(cr)
+	if !clusterScoped && cr.Metadata.Namespace == "" {
+		return nil
+	}
+	if eventNamespace == "" {
+		eventNamespace = cr.Metadata.Namespace
+	}
+	if eventNamespace == "" {
+		return nil
+	}
+	kind := KindWarmorPolicy
+	if clusterScoped {
+		kind = KindClusterWarmorPolicy
 	}
 	typ := "Normal"
 	reason := desired.Phase
-	message := fmt.Sprintf("WarmorPolicy phase transitioned to %s", desired.Phase)
+	message := fmt.Sprintf("%s phase transitioned to %s", kind, desired.Phase)
 
 	findCond := func(condType string) (PolicyCondition, bool) {
 		for _, cond := range desired.Conditions {
@@ -98,11 +112,11 @@ func eventForStatusTransition(cr *WarmorPolicy, desired *WarmorPolicyStatus, now
 		Kind:       "Event",
 		Metadata: ObjectMeta{
 			Name:      eventName,
-			Namespace: cr.Metadata.Namespace,
+			Namespace: eventNamespace,
 		},
 		InvolvedObject: eventObjectRef{
 			APIVersion:      "warmor.io/v1alpha1",
-			Kind:            "WarmorPolicy",
+			Kind:            kind,
 			Namespace:       cr.Metadata.Namespace,
 			Name:            cr.Metadata.Name,
 			UID:             cr.Metadata.UID,
@@ -124,12 +138,16 @@ func (c *Controller) emitStatusEvent(ctx context.Context, cr *WarmorPolicy, desi
 	if !c.opts.EmitEvents || c.kube == nil {
 		return
 	}
-	ev := eventForStatusTransition(cr, desired, c.now())
+	evNS := cr.Metadata.Namespace
+	if isClusterScoped(cr) {
+		evNS = c.opts.ConfigMapNamespace
+	}
+	ev := eventForStatusTransition(cr, evNS, desired, c.now())
 	if ev == nil {
 		return
 	}
-	path := "/api/v1/namespaces/" + url.PathEscape(cr.Metadata.Namespace) + "/events"
+	path := "/api/v1/namespaces/" + url.PathEscape(ev.Metadata.Namespace) + "/events"
 	if err := c.kube.Create(ctx, path, ev, nil); err != nil {
-		log.Printf("emit event for %s/%s (%s): %v", cr.Metadata.Namespace, cr.Metadata.Name, ev.Reason, err)
+		log.Printf("emit event for %s (%s): %v", sourceDisplayName(cr), ev.Reason, err)
 	}
 }

@@ -19,22 +19,39 @@ func ValidatePolicySpec(namespace, name, uid string, spec WarmorPolicySpec) erro
 	if namespace == "" || name == "" {
 		return errors.New("policy namespace and name are required")
 	}
-	if uid == "" {
+	return validatePolicyCR(&WarmorPolicy{
+		Kind:     KindWarmorPolicy,
+		Metadata: ObjectMeta{Namespace: namespace, Name: name, UID: uid},
+		Spec:     spec,
+	})
+}
+
+// ValidateClusterPolicySpec validates a desired cluster-scoped
+// ClusterWarmorPolicy spec with the same renderer and compiler parser.
+func ValidateClusterPolicySpec(name, uid string, spec WarmorPolicySpec) error {
+	if name == "" {
+		return errors.New("cluster policy name is required")
+	}
+	return validatePolicyCR(&WarmorPolicy{
+		Kind:     KindClusterWarmorPolicy,
+		Metadata: ObjectMeta{Name: name, UID: uid},
+		Spec:     spec,
+	})
+}
+
+func validatePolicyCR(cr *WarmorPolicy) error {
+	if cr.Metadata.UID == "" {
 		// CREATE admission requests have no UID yet; the identity is only used
 		// to namespace rendered variables/rule names, which never affect
 		// semantic validation.
-		uid = "pending"
+		cr.Metadata.UID = "pending"
 	}
-	specBytes, err := json.Marshal(spec)
+	specBytes, err := json.Marshal(cr.Spec)
 	if err != nil {
 		return errors.New("policy spec is not valid JSON")
 	}
-	if len(specBytes) > maxSourceBytes || len(spec.Rules) > maxSourceRules {
+	if len(specBytes) > maxSourceBytes || len(cr.Spec.Rules) > maxSourceRules {
 		return fmt.Errorf("policy spec exceeds the source budget (maximum %d bytes and %d rules)", maxSourceBytes, maxSourceRules)
-	}
-	cr := &WarmorPolicy{
-		Metadata: ObjectMeta{Namespace: namespace, Name: name, UID: uid},
-		Spec:     spec,
 	}
 	rendered, err := renderPolicy(cr)
 	if err != nil {

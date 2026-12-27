@@ -51,6 +51,12 @@
           }
         },
         "emitEvents": {"type": "boolean"},
+        "clusterPolicies": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"}
+          }
+        },
         "image": {"$ref": "#/definitions/image"},
         "signedPublication": {
           "type": "object", "additionalProperties": false,

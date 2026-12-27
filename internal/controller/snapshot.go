@@ -24,11 +24,12 @@ const (
 // labels. Policies themselves must not contain secrets: the ConfigMap is
 // readable by the agent and its authorized readers.
 type acceptedSource struct {
-	Namespace  string           `json:"namespace"`
-	Name       string           `json:"name"`
-	UID        string           `json:"uid"`
-	Generation int64            `json:"generation"`
-	Spec       WarmorPolicySpec `json:"spec"`
+	ClusterScoped bool             `json:"clusterScoped,omitempty"`
+	Namespace     string           `json:"namespace"`
+	Name          string           `json:"name"`
+	UID           string           `json:"uid"`
+	Generation    int64            `json:"generation"`
+	Spec          WarmorPolicySpec `json:"spec"`
 }
 
 type sourceSnapshot struct {
@@ -43,11 +44,15 @@ func sourceKey(cr *WarmorPolicy) string {
 }
 
 func snapshotSource(cr *WarmorPolicy) acceptedSource {
-	return acceptedSource{cr.Metadata.Namespace, cr.Metadata.Name, cr.Metadata.UID, cr.Metadata.Generation, cr.Spec}
+	return acceptedSource{isClusterScoped(cr), cr.Metadata.Namespace, cr.Metadata.Name, cr.Metadata.UID, cr.Metadata.Generation, cr.Spec}
 }
 
 func (s acceptedSource) policy() *WarmorPolicy {
-	return &WarmorPolicy{Metadata: ObjectMeta{Namespace: s.Namespace, Name: s.Name, UID: s.UID, Generation: s.Generation}, Spec: s.Spec}
+	kind := KindWarmorPolicy
+	if s.ClusterScoped {
+		kind = KindClusterWarmorPolicy
+	}
+	return &WarmorPolicy{Kind: kind, Metadata: ObjectMeta{Namespace: s.Namespace, Name: s.Name, UID: s.UID, Generation: s.Generation}, Spec: s.Spec}
 }
 
 func digest(data []byte) string {
@@ -80,12 +85,16 @@ func (c *Controller) readSnapshot(cm *ConfigMap) (map[string]acceptedSource, err
 	}
 	for _, source := range snapshot.Sources {
 		cr := source.policy()
-		if source.Namespace == "" || source.Name == "" || source.UID == "" || (c.opts.Namespace != "" && source.Namespace != c.opts.Namespace) {
+		if source.ClusterScoped {
+			if !c.opts.WatchClusterPolicies || source.Namespace != "" || source.Name == "" || source.UID == "" {
+				return nil, fmt.Errorf("accepted-source snapshot has invalid cluster-scoped identity")
+			}
+		} else if source.Namespace == "" || source.Name == "" || source.UID == "" || (c.opts.Namespace != "" && source.Namespace != c.opts.Namespace) {
 			return nil, fmt.Errorf("accepted-source snapshot has invalid identity")
 		}
 		status, _ := c.classify(cr)
 		if status.rendered == nil {
-			return nil, fmt.Errorf("accepted-source snapshot no longer validates for %s/%s", source.Namespace, source.Name)
+			return nil, fmt.Errorf("accepted-source snapshot no longer validates for %s", sourceDisplayName(cr))
 		}
 		key := sourceKey(cr)
 		if _, exists := out[key]; exists {

@@ -40,6 +40,7 @@ func startWebhook(stop context.CancelFunc) (*http.Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(admission.RoutePath, admission.Handler())
+	mux.Handle(admission.ClusterRoutePath, admission.ClusterHandler())
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
