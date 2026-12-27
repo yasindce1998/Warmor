@@ -704,6 +704,55 @@ func TestDaemonGenerationOutcomes(t *testing.T) {
 			}
 		}
 	})
+	t.Run("durable-failure-restart-loads-last-durable", func(t *testing.T) {
+		control := generationControlDir(t, "durablerestart")
+		srv := policyserver.NewServer(policyserver.ServerConfig{Insecure: true})
+		if err := srv.Store().CreatePolicy(&policyserver.Policy{ID: "durablerestart"}, filepath.Join(f.dir, "generation-A.wasm")); err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		active := f.activePolicy(t, "generation-durablerestart-active", filepath.Join(f.dir, "generation-A.wasm"))
+		d := f.startDaemonBinary(t, "warmor-daemon-profile", "generation-durablerestart", active, "--experimental-atomic-generations", "--default-deny", "--eval-timeout", "2s", "--generation-vm-control", control, "--server", ts.URL, "--agent-id", "durable-restart-vm", "--poll-interval", "100ms")
+		t.Cleanup(func() { controlGeneration(t, control, generationControl{}) })
+		waitFor(t, "initial durable A acknowledged", func() bool {
+			a, ok := srv.Store().GetAgent("durable-restart-vm")
+			return ok && a.PolicyVersion == 1 && a.PolicyID == "durablerestart" && a.ActivationError == ""
+		})
+		generationStatus(t, control, "retired", 1)
+
+		// Flip kernel pointer to B, then fail durableCommit and stop before any retry.
+		controlGeneration(t, control, generationControl{FailDurable: true})
+		if err := srv.Store().AddVersion("durablerestart", filepath.Join(f.dir, "generation-B.wasm"), nil, true); err != nil {
+			t.Fatal(err)
+		}
+		generationStatus(t, control, "live", 3)
+		generationStatus(t, control, "durable-sync", 3)
+		waitFor(t, "unknown/error heartbeat after durable failure", func() bool {
+			a, ok := srv.Store().GetAgent("durable-restart-vm")
+			return ok && a.PolicyID == "" && a.PolicyHash == "" && a.PolicyVersion == 0 && strings.Contains(a.ActivationError, "durable-sync")
+		})
+		aBytes, err := os.ReadFile(filepath.Join(f.dir, "generation-A.wasm"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "durable failure restores last durable revision A on disk", func() bool {
+			onDisk, err := os.ReadFile(active)
+			return err == nil && bytes.Equal(onDisk, aBytes)
+		})
+		// While the first daemon is still running, live kernel enforcement is B.
+		f.requireFirstDenied(t, "allowed", "durable-restart-live-B-denied")
+		f.runAllowed(t, "reload-denied", "durable-restart-live-B-allowed", 0)
+
+		// Stop before retrying durableCommit, then restart fresh on the same path.
+		// Without --server, restart must select last durable A (not unpublished live B).
+		d.stop(t)
+		restarted := f.startDaemon(t, "generation-durablerestart-after", active, "--experimental-atomic-generations", "--default-deny", "--eval-timeout", "2s")
+		f.requireFirstDenied(t, "reload-denied", "durable-restart-after-A-denied")
+		f.runAudited(t, restarted, "allowed", "durable-restart-after-A-audited")
+		other.runAllowed(t, "first-denied", "outside-durable-restart", 0)
+		restarted.stop(t)
+	})
 	t.Run("SIGTERM-cancels-held-generation-worker", func(t *testing.T) {
 		control := generationControlDir(t, "shutdown")
 		d := f.startDaemonBinary(t, "warmor-daemon-profile", "generation-worker-stop", filepath.Join(f.dir, "generation-A.wasm"), "--experimental-atomic-generations", "--default-deny", "--eval-timeout", "2s", "--generation-vm-control", control)

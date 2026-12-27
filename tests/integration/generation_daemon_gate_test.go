@@ -188,30 +188,32 @@ func TestGenerationDaemonGatePassOracle(t *testing.T) {
 	const release = "    --- PASS: TestDaemonGenerationOutcomes/release-compiled-reload-LKG-and-idle-shutdown (0.50s)\n"
 	const reload = "    --- PASS: TestDaemonGenerationOutcomes/opposing-captured-reload-LKG-and-idle-shutdown (0.50s)\n"
 	const recovery = "    --- PASS: TestDaemonGenerationOutcomes/fleet-live-durable-and-drain-pending-no-false-ack (0.50s)\n"
+	const durableRestart = "    --- PASS: TestDaemonGenerationOutcomes/durable-failure-restart-loads-last-durable (0.50s)\n"
 	const shutdown = "    --- PASS: TestDaemonGenerationOutcomes/SIGTERM-cancels-held-generation-worker (0.20s)\n"
 	const mapfault = "    --- PASS: TestDaemonGenerationOutcomes/map-write-failure-keeps-old-generation-no-gap (0.50s)\n"
 	const restart = "    --- PASS: TestDaemonGenerationOutcomes/clean-restart-first-denied-persists (0.50s)\n"
 	const backup = "    --- PASS: TestDaemonGenerationOutcomes/fleet-backup-restore-and-manual-abort (0.50s)\n"
-	good := parent + release + reload + recovery + shutdown + mapfault + restart + backup + "PASS\n"
+	good := parent + release + reload + recovery + durableRestart + shutdown + mapfault + restart + backup + "PASS\n"
 	for name, log := range map[string]string{
-		"pass":                 good,
-		"empty":                "",
-		"missing child":        parent + reload + "PASS\n",
-		"missing shutdown":     strings.Replace(good, shutdown, "", 1),
-		"missing normal build": strings.Replace(good, release, "", 1),
-		"missing map fault":    strings.Replace(good, mapfault, "", 1),
-		"missing restart":      strings.Replace(good, restart, "", 1),
-		"missing backup":       strings.Replace(good, backup, "", 1),
-		"missing parent":       strings.Replace(good, parent, "", 1),
-		"no tests":             "testing: warning: no tests to run\nPASS\n",
-		"skip":                 good + "    --- SKIP: TestDaemonGenerationOutcomes/required (0.00s)\n",
-		"skip map fault":       strings.Replace(good, mapfault, "    --- SKIP: TestDaemonGenerationOutcomes/map-write-failure-keeps-old-generation-no-gap (0.00s)\n", 1),
-		"fail":                 good + "    --- FAIL: TestDaemonGenerationOutcomes/required (0.00s)\n",
-		"panic":                good + "panic: unexpected fault\n",
-		"duplicate":            good + parent,
-		"duplicate map fault":  good + mapfault,
-		"no final PASS":        strings.TrimSuffix(good, "PASS\n"),
-		"near match":           strings.Replace(good, "Outcomes (", "OutcomesOther (", 1),
+		"pass":                    good,
+		"empty":                   "",
+		"missing child":           parent + reload + "PASS\n",
+		"missing durable restart": strings.Replace(good, durableRestart, "", 1),
+		"missing shutdown":        strings.Replace(good, shutdown, "", 1),
+		"missing normal build":    strings.Replace(good, release, "", 1),
+		"missing map fault":       strings.Replace(good, mapfault, "", 1),
+		"missing restart":         strings.Replace(good, restart, "", 1),
+		"missing backup":          strings.Replace(good, backup, "", 1),
+		"missing parent":          strings.Replace(good, parent, "", 1),
+		"no tests":                "testing: warning: no tests to run\nPASS\n",
+		"skip":                    good + "    --- SKIP: TestDaemonGenerationOutcomes/required (0.00s)\n",
+		"skip map fault":          strings.Replace(good, mapfault, "    --- SKIP: TestDaemonGenerationOutcomes/map-write-failure-keeps-old-generation-no-gap (0.00s)\n", 1),
+		"fail":                    good + "    --- FAIL: TestDaemonGenerationOutcomes/required (0.00s)\n",
+		"panic":                   good + "panic: unexpected fault\n",
+		"duplicate":               good + parent,
+		"duplicate map fault":     good + mapfault,
+		"no final PASS":           strings.TrimSuffix(good, "PASS\n"),
+		"near match":              strings.Replace(good, "Outcomes (", "OutcomesOther (", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "log")
@@ -425,7 +427,7 @@ func TestGenerationDaemonGateRecordingAndBinarySelection(t *testing.T) {
 	if !strings.Contains(text[normal:profile], `f.startDaemon(t, "generation-release"`) || strings.Contains(text[normal:profile], "generation-vm-control") {
 		t.Fatal("nonfault outcomes must not select instrumented daemon")
 	}
-	if strings.Count(text, `f.startDaemonBinary(t, "warmor-daemon-profile"`) != 4 {
+	if strings.Count(text, `f.startDaemonBinary(t, "warmor-daemon-profile"`) != 5 {
 		t.Fatal("instrumented scenarios must select profile explicitly")
 	}
 }
