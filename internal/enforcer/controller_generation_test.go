@@ -109,3 +109,40 @@ func TestActivateGenerationCandidate_InMemorySwapAndPendingDigestCheck(t *testin
 		t.Fatalf("unexpected post-retry state: commitCalls=%d pending=%v current=%d", commitCalls, e.generations.pending, e.generations.current)
 	}
 }
+
+func TestActivateGenerationCandidate_StartupPendingDrainsThenActivates(t *testing.T) {
+	isolateCacheDir(t)
+	e, _ := newTestEnforcer(t, testEnforcerOpts{
+		audit: true, policyMap: &fakePolicyMap{}, policyWasm: wasmtest.ConstPolicy(0, &[3]uint32{}),
+	})
+	k := &orderingKernel{}
+	oldGen := &evaluationGeneration{id: 0, evaluator: e.evaluator, backend: e.ownedBackend(), cache: e.cache, policyID: e.policyID}
+	curGen := &evaluationGeneration{id: 1, evaluator: e.evaluator, backend: e.ownedBackend(), cache: e.cache, policyID: e.policyID}
+	e.generations = &generationDispatch{
+		states:  map[uint64]*evaluationGeneration{0: oldGen, 1: curGen},
+		current: 1,
+		next:    1,
+		kernel:  k,
+		pending: &generationActivation{durable: true, old: oldGen},
+	}
+	e.policyGen.Store(1)
+
+	candBytes := wasmtest.ConstPolicy(1, &[3]uint32{})
+	swapped := false
+	commitCalled := false
+	err := e.activateGenerationCandidate(generationCandidateSpec{
+		path:   controllerPolicyName,
+		data:   candBytes,
+		onSwap: func() { swapped = true },
+	}, func() error {
+		commitCalled = true
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatalf("expected startup pending drain + candidate activation to succeed, got %v", err)
+	}
+	if !swapped || !commitCalled || e.generations.current != 2 || e.generations.pending != nil {
+		t.Fatalf("startup pending did not fall through to activate candidate: swapped=%v commit=%v current=%d pending=%v",
+			swapped, commitCalled, e.generations.current, e.generations.pending)
+	}
+}

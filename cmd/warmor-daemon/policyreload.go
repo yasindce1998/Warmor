@@ -8,10 +8,7 @@ var errFleetLocalReload = errors.New("local policy reload is disabled with --ser
 // Do not compose it with the experimental live-first generation transaction
 // until that integration is independently reviewed, including bootstrap/restart.
 func checkGenerationAssignmentMode(signed, generations bool) error {
-	if signed && generations {
-		return errors.New("--signed-assignments cannot be combined with --experimental-atomic-generations until their activation integration is reviewed")
-	}
-	return nil
+	return checkSignedBackendCombination(signed, generations, false)
 }
 
 // reloadLocalPolicy is the signal-path boundary. A fleet reload must never

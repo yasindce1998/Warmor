@@ -48,11 +48,12 @@ type evaluationGeneration struct {
 }
 
 type generationActivation struct {
-	path    string
-	commit  func() error
-	durable bool
-	old     *evaluationGeneration
-	digest  [sha256.Size]byte
+	path      string
+	commit    func() error
+	durable   bool
+	old       *evaluationGeneration
+	digest    [sha256.Size]byte
+	hasDigest bool
 }
 
 // dispatchMu never acquires eventMu. Readers acquire it only to capture/release
@@ -288,6 +289,8 @@ func (e *Enforcer) activateGenerationCandidate(cand generationCandidateSpec, com
 	}
 	if g.pending != nil {
 		pendingPath := g.pending.path
+		pendingHasDigest := g.pending.hasDigest
+		pendingDigest := g.pending.digest
 		if pendingPath != "" && cand.path != pendingPath {
 			return fmt.Errorf("%w: retry original immutable revision %s", ErrActivationPending, pendingPath)
 		}
@@ -300,16 +303,16 @@ func (e *Enforcer) activateGenerationCandidate(cand generationCandidateSpec, com
 					return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"), err)
 				}
 			}
-			if sha256.Sum256(data) != g.pending.digest {
+			if sha256.Sum256(data) != pendingDigest {
 				return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"))
 			}
-		} else if cand.data != nil && sha256.Sum256(cand.data) != g.pending.digest {
+		} else if pendingHasDigest && (cand.data == nil || sha256.Sum256(cand.data) != pendingDigest) {
 			return errors.Join(ErrActivationPending, errors.New("pending revision bytes changed; restore the original immutable candidate"))
 		}
 		if err := e.finishGeneration(); err != nil {
 			return err
 		}
-		if pendingPath != "" || cand.data != nil {
+		if pendingPath != "" || pendingHasDigest {
 			return nil
 		}
 	}
@@ -398,7 +401,7 @@ func (e *Enforcer) activateGenerationCandidate(cand generationCandidateSpec, com
 	g.mu.Unlock()
 	e.decisionMu.Unlock()
 	active = true
-	g.pending = &generationActivation{path: cand.path, commit: commit, old: old, digest: sha256.Sum256(data)}
+	g.pending = &generationActivation{path: cand.path, commit: commit, old: old, digest: sha256.Sum256(data), hasDigest: true}
 	if err := generationvm.Checkpoint(e.ctx, "live", state.id, nil); err != nil {
 		return errors.Join(ErrActivationPending, err)
 	}

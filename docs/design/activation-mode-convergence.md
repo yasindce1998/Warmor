@@ -31,14 +31,15 @@ Each phase should be a standalone, reviewable PR with explicit VM or fake-platfo
 
 ### Phase 1: Unify activation errors and preflight checks behind a single descriptor *(implemented for `internal/enforcer`)*
 - [`internal/enforcer/activation_mode.go`](../../internal/enforcer/activation_mode.go) introduces `policyAuthority`, `executionBackend`, `mapActivation`, `activationMode`, and `resolveActivationMode` so startup validation in `newEnforcer` enforces one compatibility matrix instead of inline checks, with shared error values reused by `reload.go` and `signed_assignment.go`.
-- External CLI flags and existing rejection error strings remain unchanged. CLI-level preflight checks in `cmd/warmor-daemon` remain separate because they surface flag-specific remediation messages.
+- External CLI flags and existing rejection error strings remain unchanged. CLI-level preflight checks in `cmd/warmor-daemon` remain separate because they surface flag-specific remediation messages; `checkGenerationAssignmentMode` now delegates to `checkSignedBackendCombination` so signed+atomic rejection has one daemon-side definition.
 
-### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`) *(wired; VM & crash-continuity gates open)*
+### Phase 2: Define one durable-commit contract (`prepare -> live commit -> finalize/ack`) *(wired; durable-failure restart VM subtest added)*
 - Standardize on the atomic-generation lifecycle (`prepare -> activate -> durableCommit -> drain -> acknowledgeDrain`, with `ErrActivationPending` reporting `ActivationUncertain() == true`).
 - [`internal/enforcer/generation_recovery_test.go`](../../internal/enforcer/generation_recovery_test.go) verifies lifecycle ordering, path-change refusal while pending, tampered-bytes refusal before commit, and `durableCommit` idempotency (not re-invoked after drain failure once it succeeds).
+- `generationActivation.hasDigest` ensures startup drain-only pending state (generation 1 draining ID 0) drains and proceeds to activate the next candidate instead of falsely failing a zero-digest check (`TestActivateGenerationCandidate_StartupPendingDrainsThenActivates`).
 - `policyRevisionStager.updateHandler` removes the exact prior `previous` directory it replaced once commit/recovery succeeds (leaving unrelated interrupted `revision-*` directories untouched); [`prunePolicyRevisions`](../../cmd/warmor-daemon/policyrevision.go) provides an explicit, fail-closed sweep for orphaned directories.
 - [`telemetry.GenerationCollector`](../../internal/telemetry/generation.go) is wired via `Options.GenerationTelemetry` and `Enforcer.ActivateGenerationTelemetry` (bounded `<= 2` overlapping slots, registered before `kernel.Activate`, retired on failure or post-drain). Legacy `telemetry.Collector` remains intentionally rejected on atomic generations via `errGenerationTelemetryUnsupported`.
-- Remaining gate before Phase 3: prove crash/restart reconciliation when the kernel pointer has flipped but `durableCommit` failed and the daemon restarts before retry (combined VM evidence).
+- Crash/restart reconciliation subtest `durable-failure-restart-loads-last-durable` in [`tests/integration/generation_daemon_test.go`](../../tests/integration/generation_daemon_test.go) (required by `run-generation-daemon.sh` in `lsm-test.yml` on kernels `6.1.188` and `6.18.53`) verifies that when the kernel pointer flips to `B`, `durableCommit` fails, and the daemon stops before retry, a fresh restart loads the last durable revision `A` rather than unpublished live `B`.
 
 ### Phase 3: Enable atomic generations for signed modes (one at a time)
 All refusal guards remain intact until the corresponding combined VM gate passes:
