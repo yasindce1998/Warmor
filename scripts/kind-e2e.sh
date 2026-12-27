@@ -351,6 +351,9 @@ spec:
   rules:
     - name: allow-exec
       event: process
+      conditions:
+        all:
+          - path: { glob: "/var/tmp/warmor-unused-*" }
       action: allow
 EOF
   kubectl "${KCTX[@]}" delete warmorpolicy e2e-selector-pending --wait=true
