@@ -19,6 +19,9 @@ func (c *Controller) EnableReceipts(cfg nodereceipt.Config, posture nodereceipt.
 	if c.receipts != nil {
 		return fmt.Errorf("receipts already enabled")
 	}
+	if c.opts.WatchClusterPolicies {
+		return fmt.Errorf("node receipts cannot be combined with cluster-scoped ClusterWarmorPolicy yet")
+	}
 	if c.signing != nil && posture != signedReceiptPosture {
 		return fmt.Errorf("signed controller publications require node-wide audit receipts")
 	}

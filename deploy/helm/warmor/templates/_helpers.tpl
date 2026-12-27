@@ -247,6 +247,17 @@ suffixed resources remain distinguishable for long release names.
 {{- if and .Values.controller.leaderElection.enabled .Values.controller.signedPublication.enabled -}}
 {{- fail "controller.leaderElection cannot be combined with controller.signedPublication (node-pinned hostPath ledger requires a single writer)" -}}
 {{- end -}}
+{{- if .Values.controller.clusterPolicies.enabled -}}
+{{- if not .Values.controller.enabled -}}
+{{- fail "controller.clusterPolicies.enabled requires controller.enabled" -}}
+{{- end -}}
+{{- if .Values.controller.signedPublication.enabled -}}
+{{- fail "controller.clusterPolicies.enabled cannot be combined with controller.signedPublication yet" -}}
+{{- end -}}
+{{- if .Values.controller.nodeReceipts.enabled -}}
+{{- fail "controller.clusterPolicies.enabled cannot be combined with controller.nodeReceipts yet" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "warmor.leaderLeaseName" -}}

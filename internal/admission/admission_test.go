@@ -186,3 +186,38 @@ func TestOversizedReviewRejected(t *testing.T) {
 		t.Fatalf("oversized status = %d", rec.Code)
 	}
 }
+
+func TestClusterPolicyAdmission(t *testing.T) {
+	p := validPolicy()
+	p["kind"] = "ClusterWarmorPolicy"
+	meta, ok := p["metadata"].(map[string]any)
+	if !ok {
+		t.Fatal("test policy metadata is not an object")
+	}
+	delete(meta, "namespace")
+	specOf(p)["selector"] = map[string]any{}
+
+	req := httptest.NewRequest(http.MethodPost, ClusterRoutePath, strings.NewReader(reviewBody(t, "CREATE", "", "block-miners", p)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	ClusterHandler().ServeHTTP(rec, req)
+	var out AdmissionReview
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if rec.Code != http.StatusOK || !out.Response.Allowed || len(out.Response.Warnings) != 1 {
+		t.Fatalf("expected cluster policy allowed with warning, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	specOf(p)["name"] = ""
+	req = httptest.NewRequest(http.MethodPost, ClusterRoutePath, strings.NewReader(reviewBody(t, "CREATE", "", "block-miners", p)))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	ClusterHandler().ServeHTTP(rec, req)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if out.Response.Allowed {
+		t.Fatalf("expected invalid cluster policy denied, got %s", rec.Body.String())
+	}
+}

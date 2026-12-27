@@ -66,6 +66,11 @@ type Options struct {
 	// EmitEvents posts best-effort core/v1 Events on WarmorPolicy status
 	// transitions so kubectl describe surfaces sanitized reasons/messages.
 	EmitEvents bool
+	// WatchClusterPolicies also watches cluster-scoped ClusterWarmorPolicy
+	// resources (merged into the same effective node-wide artifact).
+	// Incompatible with node receipts and signed publication until manifests
+	// encode cluster-scoped source identities.
+	WatchClusterPolicies bool
 }
 
 // Controller watches WarmorPolicy resources and keeps the effective
@@ -181,6 +186,11 @@ func (c *Controller) policiesPath() string {
 	return groupPath(c.opts.Namespace) + "/warmorpolicies"
 }
 
+// clusterPoliciesPath is the REST path for listing/watching ClusterWarmorPolicies.
+func (c *Controller) clusterPoliciesPath() string {
+	return "/apis/warmor.io/v1alpha1/clusterwarmorpolicies"
+}
+
 func groupPath(namespace string) string {
 	if namespace == "" {
 		return "/apis/warmor.io/v1alpha1"
@@ -242,7 +252,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 }
 
-// watchUntilEvent watches the CR collection from resourceVersion rv and
+// watchUntilEvent watches the CR collection(s) from resourceVersion rv and
 // returns as soon as any event arrives, the resync timer fires, or ctx is
 // done.
 //
@@ -255,7 +265,6 @@ func (c *Controller) Run(ctx context.Context) error {
 func (c *Controller) watchUntilEvent(ctx context.Context, rv string) error {
 	inner, cancel := context.WithCancel(ctx)
 	defer cancel()
-	gotEvent := false
 	if c.opts.ResyncPeriod > 0 {
 		timer := time.AfterFunc(c.opts.ResyncPeriod, cancel)
 		defer timer.Stop()
@@ -265,26 +274,61 @@ func (c *Controller) watchUntilEvent(ctx context.Context, rv string) error {
 	// often as the configured resync.
 	watchTimeout := c.opts.ResyncPeriod / 2
 	watchTimeout = min(max(watchTimeout, time.Minute), 10*time.Minute)
-	path := c.policiesPath() +
-		"?watch=true&allowWatchBookmarks=true&resourceVersion=" + url.QueryEscape(rv) +
-		"&timeoutSeconds=" + strconv.Itoa(int(watchTimeout.Seconds()))
-	err := c.kube.Watch(inner, path, func(kube.WatchEvent) error {
-		gotEvent = true
-		cancel() // one event is enough; Run re-lists everything
-		return nil
-	})
-	// A cancellation we asked for (event seen) is not a failure, and a
-	// stream ended cleanly by the server's timeoutSeconds is not one
-	// either — both are the normal end of a watch cycle.
-	if err != nil && (gotEvent || errors.Is(err, context.Canceled)) {
-		return nil
+
+	watchOne := func(base, ver string) (bool, error) {
+		gotEvent := false
+		q := "?watch=true&allowWatchBookmarks=true&timeoutSeconds=" + strconv.Itoa(int(watchTimeout.Seconds()))
+		if ver != "" {
+			q += "&resourceVersion=" + url.QueryEscape(ver)
+		}
+		err := c.kube.Watch(inner, base+q, func(kube.WatchEvent) error {
+			gotEvent = true
+			cancel() // one event is enough; Run re-lists everything
+			return nil
+		})
+		return gotEvent, err
 	}
-	return err
+
+	if !c.opts.WatchClusterPolicies {
+		gotEvent, err := watchOne(c.policiesPath(), rv)
+		if err != nil && (gotEvent || errors.Is(err, context.Canceled)) {
+			return nil
+		}
+		return err
+	}
+
+	type watchResult struct {
+		gotEvent bool
+		err      error
+	}
+	results := make(chan watchResult, 2)
+	go func() {
+		got, err := watchOne(c.policiesPath(), rv)
+		results <- watchResult{got, err}
+	}()
+	go func() {
+		// Reconcile returns the namespaced list resourceVersion; watch
+		// clusterwarmorpolicies without reusing a potentially incompatible RV.
+		got, err := watchOne(c.clusterPoliciesPath(), "")
+		results <- watchResult{got, err}
+	}()
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		res := <-results
+		if res.gotEvent {
+			return nil
+		}
+		if res.err != nil && !errors.Is(res.err, context.Canceled) && firstErr == nil {
+			firstErr = res.err
+		}
+	}
+	return firstErr
 }
 
-// Reconcile lists the WarmorPolicies, compiles the effective policy and
-// syncs it into the ConfigMap, then updates every CR's status. It returns
-// the list's resourceVersion to resume watching from.
+// Reconcile lists the WarmorPolicies (and ClusterWarmorPolicies when enabled),
+// compiles the effective policy and syncs it into the ConfigMap, then updates
+// every CR's status. It returns the WarmorPolicy list's resourceVersion to
+// resume watching from.
 func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr error) {
 	started := c.now()
 	defer func() {
@@ -303,13 +347,27 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 	if err := c.kube.Get(reqCtx, c.policiesPath(), &list); err != nil {
 		return "", fmt.Errorf("list WarmorPolicies: %w", err)
 	}
-
-	// Sort by namespace/name so the merged rule order is deterministic
-	// regardless of the API server's listing order.
-	items := make([]*WarmorPolicy, len(list.Items))
+	items := make([]*WarmorPolicy, 0, len(list.Items))
 	for i := range list.Items {
-		items[i] = &list.Items[i]
+		cr := &list.Items[i]
+		cr.Kind = KindWarmorPolicy
+		items = append(items, cr)
 	}
+	if c.opts.WatchClusterPolicies {
+		var clusterList WarmorPolicyList
+		if err := c.kube.Get(reqCtx, c.clusterPoliciesPath(), &clusterList); err != nil {
+			return "", fmt.Errorf("list ClusterWarmorPolicies: %w", err)
+		}
+		for i := range clusterList.Items {
+			cr := &clusterList.Items[i]
+			cr.Kind = KindClusterWarmorPolicy
+			cr.Metadata.Namespace = ""
+			items = append(items, cr)
+		}
+	}
+
+	// Sort by namespace/name (cluster-scoped have empty namespace and sort first)
+	// so the merged rule order is deterministic regardless of API listing order.
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Metadata.Namespace != items[j].Metadata.Namespace {
 			return items[i].Metadata.Namespace < items[j].Metadata.Namespace
@@ -336,7 +394,7 @@ func (c *Controller) Reconcile(ctx context.Context) (rv string, reconcileErr err
 	}
 	for _, cr := range items {
 		if updateErr := c.updateStatus(reqCtx, cr, statuses[sourceKey(cr)]); updateErr != nil {
-			statusErr = errors.Join(statusErr, fmt.Errorf("update status %s/%s: %w", cr.Metadata.Namespace, cr.Metadata.Name, updateErr))
+			statusErr = errors.Join(statusErr, fmt.Errorf("update status %s: %w", sourceDisplayName(cr), updateErr))
 		}
 	}
 	return list.Metadata.ResourceVersion, errors.Join(err, statusErr)
@@ -367,7 +425,7 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 		status := statuses[key]
 		if existing != nil && existing.Data[SnapshotDataKey] == "" && status.rendered == nil {
 			for _, legacySource := range strings.Split(existing.Metadata.Annotations[AnnotationSources], ",") {
-				if legacySource == cr.Metadata.Namespace+"/"+cr.Metadata.Name {
+				if legacySource == sourceDisplayName(cr) {
 					stage = "SnapshotUnavailable"
 					return fmt.Errorf("legacy publication lacks accepted snapshot for invalid source %s; retaining complete previous publication", legacySource)
 				}
@@ -387,7 +445,7 @@ func (c *Controller) reconcilePublication(ctx context.Context, items []*WarmorPo
 		}
 		snapshot.Sources = append(snapshot.Sources, source)
 		rendered = append(rendered, status.rendered)
-		sources = append(sources, source.Namespace+"/"+source.Name)
+		sources = append(sources, sourceDisplayName(source.policy()))
 		if old, found := previous[key]; found {
 			status.AcceptedGeneration = old.Generation
 			status.PublishedDigest = existing.Metadata.Annotations[AnnotationArtifactSHA]
@@ -528,10 +586,10 @@ func (c *Controller) classify(cr *WarmorPolicy) (*WarmorPolicyStatus, error) {
 	c.setCondition(status, "Compiled", "Unknown", "NotCompiled", "desired policy has not been compiled")
 	c.setCondition(status, "Published", "Unknown", "NotPublished", "desired policy has not been published")
 	c.setCondition(status, "Applied", "Unknown", "NoNodeAcknowledgements", "no authenticated per-node acknowledgement is available; nodesApplied and lastApplied are not asserted")
-	if cr.Metadata.Namespace == "" || cr.Metadata.Name == "" || cr.Metadata.UID == "" {
+	if cr.Metadata.Name == "" || cr.Metadata.UID == "" || (!isClusterScoped(cr) && cr.Metadata.Namespace == "") {
 		status.Phase = PhaseError
-		c.setCondition(status, "Ready", "False", "InvalidIdentity", "namespace, name and UID are required for durable source identity")
-		c.setCondition(status, "Validated", "False", "InvalidIdentity", "namespace, name and UID are required")
+		c.setCondition(status, "Ready", "False", "InvalidIdentity", "namespace (for namespaced policies), name and UID are required for durable source identity")
+		c.setCondition(status, "Validated", "False", "InvalidIdentity", "namespace (for namespaced policies), name and UID are required")
 		return status, nil
 	}
 	if cr.Spec.Selector != nil {
@@ -791,9 +849,15 @@ func (c *Controller) updateStatus(ctx context.Context, cr *WarmorPolicy, desired
 	if statusEqual(cr.Status, desired) {
 		return nil
 	}
+	kind := KindWarmorPolicy
+	path := groupPath(cr.Metadata.Namespace) + "/warmorpolicies/" + cr.Metadata.Name + "/status"
+	if isClusterScoped(cr) {
+		kind = KindClusterWarmorPolicy
+		path = c.clusterPoliciesPath() + "/" + cr.Metadata.Name + "/status"
+	}
 	body := &WarmorPolicy{
 		// The status subresource PUT rejects a body without TypeMeta.
-		Kind:       "WarmorPolicy",
+		Kind:       kind,
 		APIVersion: "warmor.io/v1alpha1",
 		Metadata: ObjectMeta{
 			Name:            cr.Metadata.Name,
@@ -802,7 +866,6 @@ func (c *Controller) updateStatus(ctx context.Context, cr *WarmorPolicy, desired
 		},
 		Status: desired,
 	}
-	path := groupPath(cr.Metadata.Namespace) + "/warmorpolicies/" + cr.Metadata.Name + "/status"
 	if err := c.kube.Update(ctx, path, body, nil); err != nil {
 		return err
 	}

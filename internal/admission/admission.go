@@ -18,10 +18,11 @@ import (
 
 const (
 	// MaxReviewBytes bounds one AdmissionReview request body.
-	MaxReviewBytes = 1 << 20
-	APIVersionV1   = "admission.k8s.io/v1"
-	KindReview     = "AdmissionReview"
-	RoutePath      = "/validate-warmor-io-v1alpha1-warmorpolicies"
+	MaxReviewBytes   = 1 << 20
+	APIVersionV1     = "admission.k8s.io/v1"
+	KindReview       = "AdmissionReview"
+	RoutePath        = "/validate-warmor-io-v1alpha1-warmorpolicies"
+	ClusterRoutePath = "/validate-warmor-io-v1alpha1-clusterwarmorpolicies"
 
 	selectorWarning = "spec.selector is not evaluated yet: the policy remains Pending until per-workload selectors ship"
 )
@@ -60,10 +61,19 @@ type Status struct {
 
 // Handler returns the admission HTTP handler for WarmorPolicy validation.
 func Handler() http.Handler {
-	return http.HandlerFunc(handle)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handle(w, r, false)
+	})
 }
 
-func handle(w http.ResponseWriter, r *http.Request) {
+// ClusterHandler returns the admission HTTP handler for ClusterWarmorPolicy validation.
+func ClusterHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handle(w, r, true)
+	})
+}
+
+func handle(w http.ResponseWriter, r *http.Request, clusterScoped bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -82,7 +92,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid admission review", http.StatusBadRequest)
 		return
 	}
-	response := evaluate(review)
+	response := evaluate(review, clusterScoped)
 	apiVersion := review.APIVersion
 	if apiVersion == "" {
 		apiVersion = APIVersionV1
@@ -101,7 +111,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
-func evaluate(review AdmissionReview) *AdmissionResponse {
+func evaluate(review AdmissionReview, clusterScoped bool) *AdmissionResponse {
 	req := review.Request
 	resp := &AdmissionResponse{UID: req.UID}
 	switch req.Operation {
@@ -130,7 +140,13 @@ func evaluate(review AdmissionReview) *AdmissionResponse {
 	if name == "" {
 		name = req.Name
 	}
-	if err := controller.ValidatePolicySpec(namespace, name, cr.Metadata.UID, cr.Spec); err != nil {
+	var err error
+	if clusterScoped {
+		err = controller.ValidateClusterPolicySpec(name, cr.Metadata.UID, cr.Spec)
+	} else {
+		err = controller.ValidatePolicySpec(namespace, name, cr.Metadata.UID, cr.Spec)
+	}
+	if err != nil {
 		resp.Status = denyStatus(err.Error())
 		return resp
 	}

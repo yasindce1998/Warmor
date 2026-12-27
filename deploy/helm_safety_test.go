@@ -809,3 +809,82 @@ func TestHelmDropSysAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestHelmClusterPolicies(t *testing.T) {
+	clusterRoleCount := 0
+	foundCWP, foundWP, foundArg, foundWebhookRule := false, false, false, false
+	for _, doc := range renderChart(t,
+		"controller.enabled=true",
+		"controller.clusterPolicies.enabled=true",
+		"controller.watchAllNamespaces=true",
+		"daemon.confirmNodeWidePolicy=true",
+		"webhook.enabled=true",
+		"webhook.existingSecret=webhook-tls",
+		"webhook.caBundle=dGVzdC1jYQ==",
+	) {
+		switch doc["kind"] {
+		case "ClusterRole":
+			clusterRoleCount++
+			for _, item := range contractValue[[]interface{}](t, "rules", doc["rules"]) {
+				rule := contractValue[map[string]interface{}](t, "rule", item)
+				if fmt.Sprint(rule["resources"]) == "[clusterwarmorpolicies]" {
+					foundCWP = true
+				}
+				if fmt.Sprint(rule["resources"]) == "[warmorpolicies]" {
+					foundWP = true
+				}
+			}
+		case "Deployment":
+			pod := object(doc, "spec", "template", "spec")
+			c := contractValue[map[string]interface{}](t, "container", contractValue[[]interface{}](t, "containers", pod["containers"])[0])
+			if strings.Contains(fmtArgs(t, contractValue[[]interface{}](t, "args", c["args"])), "--cluster-policies") {
+				foundArg = true
+			}
+		case "ValidatingWebhookConfiguration":
+			hooks := contractValue[[]interface{}](t, "webhooks", doc["webhooks"])
+			for _, h := range hooks {
+				hm := contractValue[map[string]interface{}](t, "webhook", h)
+				if fmt.Sprint(hm["name"]) == "clusterwarmorpolicies.warmor.io" {
+					foundWebhookRule = true
+				}
+			}
+		}
+	}
+	if clusterRoleCount != 1 || !foundCWP || !foundWP || !foundArg || !foundWebhookRule {
+		t.Fatalf("unexpected clusterPolicies rendering: clusterRoles=%d cwp=%v wp=%v arg=%v webhook=%v",
+			clusterRoleCount, foundCWP, foundWP, foundArg, foundWebhookRule)
+	}
+
+	for _, bad := range []struct {
+		name string
+		sets []string
+	}{
+		{"without controller", []string{"controller.clusterPolicies.enabled=true"}},
+		{"with nodeReceipts", []string{
+			"controller.enabled=true", "controller.clusterPolicies.enabled=true",
+			"controller.nodeReceipts.enabled=true", "controller.nodeReceipts.audience=a",
+			"controller.nodeReceipts.tlsSecretName=t", "controller.nodeReceipts.caConfigMapName=c",
+			"controller.nodeReceipts.requiredNodes[0]=n1",
+		}},
+		{"with signedPublication", []string{
+			"controller.enabled=true", "controller.clusterPolicies.enabled=true",
+			"controller.signedPublication.enabled=true",
+			"controller.signedPublication.installationID=inst",
+			"controller.signedPublication.keyID=k1",
+			"controller.signedPublication.signingSecretName=sk",
+			"controller.signedPublication.controllerNode=node-a",
+			"controller.signedPublication.controllerHostPath=/var/lib/warmor/c",
+			"controller.signedPublication.daemonHostPath=/var/lib/warmor/d",
+		}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			args := []string{"template", "safety", "helm/warmor"}
+			for _, s := range bad.sets {
+				args = append(args, "--set", s)
+			}
+			if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {
+				t.Fatalf("expected helm template failure for %s, got success:\n%s", bad.name, out)
+			}
+		})
+	}
+}

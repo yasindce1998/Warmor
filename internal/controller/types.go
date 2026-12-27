@@ -141,3 +141,20 @@ type ConfigMap struct {
 	Data       map[string]string `json:"data,omitempty"`
 	BinaryData map[string][]byte `json:"binaryData,omitempty"`
 }
+
+// Policy kind constants.
+const (
+	KindWarmorPolicy        = "WarmorPolicy"
+	KindClusterWarmorPolicy = "ClusterWarmorPolicy"
+)
+
+func isClusterScoped(cr *WarmorPolicy) bool {
+	return cr != nil && cr.Kind == KindClusterWarmorPolicy
+}
+
+func sourceDisplayName(cr *WarmorPolicy) string {
+	if isClusterScoped(cr) {
+		return "cluster/" + cr.Metadata.Name
+	}
+	return cr.Metadata.Namespace + "/" + cr.Metadata.Name
+}

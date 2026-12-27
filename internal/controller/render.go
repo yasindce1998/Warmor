@@ -126,8 +126,12 @@ func renderPolicy(cr *WarmorPolicy) (*policymerge.PolicyYAML, error) {
 		if rule.Name == "" {
 			return nil, fmt.Errorf("rules[%d].name is required", i)
 		}
+		rulePrefix := cr.Metadata.Namespace + "/" + cr.Metadata.Name + "/" + cr.Metadata.UID + "/"
+		if isClusterScoped(cr) {
+			rulePrefix = "cluster/" + cr.Metadata.Name + "/" + cr.Metadata.UID + "/"
+		}
 		renderedRule := policymerge.RuleYAML{
-			Name:   cr.Metadata.Namespace + "/" + cr.Metadata.Name + "/" + cr.Metadata.UID + "/" + rule.Name,
+			Name:   rulePrefix + rule.Name,
 			Event:  rule.Event,
 			Action: action,
 			Reason: rule.Reason,

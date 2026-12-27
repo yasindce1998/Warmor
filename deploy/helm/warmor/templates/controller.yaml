@@ -55,10 +55,10 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "warmor.controllerName" . }}
     namespace: {{ .Release.Namespace }}
-{{- if .Values.controller.watchAllNamespaces }}
+{{- if or .Values.controller.watchAllNamespaces .Values.controller.clusterPolicies.enabled }}
 ---
-# Cluster-wide WarmorPolicy watch for --all-namespaces mode. The
-# ConfigMap stays namespaced (the Role above still covers it).
+# Cluster-scoped RBAC for --all-namespaces and/or --cluster-policies mode.
+# The published ConfigMap remains namespaced (covered by the Role above).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -66,13 +66,23 @@ metadata:
   labels:
     {{- include "warmor.labels" . | nindent 4 }}
 rules:
+  {{- if .Values.controller.watchAllNamespaces }}
   - apiGroups: ["warmor.io"]
     resources: ["warmorpolicies"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["warmor.io"]
     resources: ["warmorpolicies/status"]
     verbs: ["update"]
-  {{- if .Values.controller.emitEvents }}
+  {{- end }}
+  {{- if .Values.controller.clusterPolicies.enabled }}
+  - apiGroups: ["warmor.io"]
+    resources: ["clusterwarmorpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["warmor.io"]
+    resources: ["clusterwarmorpolicies/status"]
+    verbs: ["update"]
+  {{- end }}
+  {{- if and .Values.controller.watchAllNamespaces .Values.controller.emitEvents }}
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create"]
@@ -160,6 +170,9 @@ spec:
             - {{ .Release.Namespace | quote }}
             {{- if .Values.controller.watchAllNamespaces }}
             - "--all-namespaces"
+            {{- end }}
+            {{- if .Values.controller.clusterPolicies.enabled }}
+            - "--cluster-policies"
             {{- end }}
             - "--resync-period"
             - {{ .Values.controller.resyncPeriod | quote }}

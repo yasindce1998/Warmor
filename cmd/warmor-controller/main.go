@@ -43,6 +43,7 @@ var (
 	leaderRenewDeadline = flag.Duration("leader-election-renew-deadline", controller.DefaultRenewDeadline, "Duration the active leader retries Lease renewal before stepping down")
 	leaderRetryPeriod   = flag.Duration("leader-election-retry-period", controller.DefaultRetryPeriod, "Interval between Lease acquire/renew attempts")
 	emitEvents          = flag.Bool("emit-events", false, "Emit sanitized best-effort core/v1 Events on WarmorPolicy status transitions (requires events create RBAC)")
+	clusterPolicies     = flag.Bool("cluster-policies", false, "Also watch cluster-scoped ClusterWarmorPolicy resources (incompatible with node receipts and signed publication)")
 	showVersion         = flag.Bool("version", false, "Print version and exit")
 )
 
@@ -64,6 +65,9 @@ func main() {
 	}
 	if *leaderElection && signingConfigured() {
 		log.Fatal("--leader-election cannot be combined with signed publication (node-pinned hostPath ledger requires a single writer)")
+	}
+	if *clusterPolicies && (signingConfigured() || *receiptsEnabled) {
+		log.Fatal("--cluster-policies cannot be combined with signed publication or node receipts yet")
 	}
 	cfg := loadConfig()
 	if (*receiptsEnabled || signingConfigured()) && (!strings.HasPrefix(cfg.BaseURL, "https://") || (cfg.TLS != nil && cfg.TLS.InsecureSkipVerify)) {
@@ -116,16 +120,17 @@ func main() {
 	}
 
 	opts := controller.Options{
-		Namespace:          targetNamespace,
-		ConfigMapNamespace: cmNamespace,
-		ConfigMapName:      *configMapName,
-		PublicationFence:   configuredPublicationFence(),
-		PolicyName:         *policyName,
-		DefaultPolicyPath:  *defaultPolicyPath,
-		CacheDir:           *cacheDir,
-		ResyncPeriod:       *resyncPeriod,
-		CompileTimeout:     *compileTimeout,
-		EmitEvents:         *emitEvents,
+		Namespace:            targetNamespace,
+		ConfigMapNamespace:   cmNamespace,
+		ConfigMapName:        *configMapName,
+		PublicationFence:     configuredPublicationFence(),
+		PolicyName:           *policyName,
+		DefaultPolicyPath:    *defaultPolicyPath,
+		CacheDir:             *cacheDir,
+		ResyncPeriod:         *resyncPeriod,
+		CompileTimeout:       *compileTimeout,
+		EmitEvents:           *emitEvents,
+		WatchClusterPolicies: *clusterPolicies,
 	}
 	api := kube.New(cfg)
 	ctl := controller.New(api, opts)

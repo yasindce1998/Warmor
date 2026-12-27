@@ -1,0 +1,216 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: clusterwarmorpolicies.warmor.io
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.14.0
+spec:
+  group: warmor.io
+  names:
+    kind: ClusterWarmorPolicy
+    listKind: ClusterWarmorPolicyList
+    plural: clusterwarmorpolicies
+    singular: clusterwarmorpolicy
+    shortNames:
+      - cwp
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Version
+          type: integer
+          jsonPath: .spec.version
+        - name: Status
+          type: string
+          jsonPath: .status.phase
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: ClusterWarmorPolicy defines a cluster-scoped node-wide security policy enforced by the Warmor eBPF daemon.
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - name
+                - version
+                - rules
+                - defaultAction
+              x-kubernetes-validations:
+                - rule: "size(self.name) > 0"
+                  message: "spec.name must not be empty"
+                - rule: "self.rules.all(r, size(r.name) > 0)"
+                  message: "every rule in spec.rules must have a non-empty name"
+              properties:
+                name:
+                  type: string
+                  description: Human-readable policy name.
+                  maxLength: 253
+                version:
+                  type: integer
+                  description: Policy version number (monotonically increasing).
+                  minimum: 1
+                description:
+                  type: string
+                  description: Optional description of what this policy enforces.
+                  maxLength: 1024
+                variables:
+                  type: object
+                  description: Named variables referenced in rule conditions using $var syntax.
+                  additionalProperties:
+                    x-kubernetes-preserve-unknown-fields: true
+                rules:
+                  type: array
+                  description: Ordered list of enforcement rules.
+                  minItems: 1
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - event
+                      - action
+                    properties:
+                      name:
+                        type: string
+                        description: Unique name for this rule.
+                        maxLength: 253
+                      event:
+                        type: string
+                        description: Event type this rule matches.
+                        enum:
+                          - process
+                          - file
+                          - network
+                      conditions:
+                        type: object
+                        description: Matching conditions for this rule.
+                        properties:
+                          all:
+                            type: array
+                            items:
+                              type: object
+                              x-kubernetes-preserve-unknown-fields: true
+                          any:
+                            type: array
+                            items:
+                              type: object
+                              x-kubernetes-preserve-unknown-fields: true
+                      action:
+                        type: string
+                        description: Action to take when conditions match.
+                        enum:
+                          - allow
+                          - deny
+                          - audit
+                      reason:
+                        type: string
+                        description: Human-readable reason logged on enforcement.
+                        maxLength: 512
+                defaultAction:
+                  type: string
+                  description: Default action when no rule matches.
+                  enum:
+                    - allow
+                    - deny
+                    - audit
+                selector:
+                  type: object
+                  description: Reserved pod selector. Any present object (including {}) is unsupported and held Pending; omit only for intended node-wide publication. A previous accepted unscoped generation is retained until explicit deletion.
+                  properties:
+                    matchLabels:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    matchExpressions:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          key:
+                            type: string
+                          operator:
+                            type: string
+                            enum:
+                              - In
+                              - NotIn
+                              - Exists
+                              - DoesNotExist
+                          values:
+                            type: array
+                            items:
+                              type: string
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  description: Current phase of the policy.
+                  enum:
+                    - Pending
+                    - Active
+                    - Published
+                    - Error
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: Last generation observed by the controller.
+                acceptedGeneration:
+                  type: integer
+                  format: int64
+                  description: Last generation committed with the published artifact; invalid updates retain this generation.
+                desiredRevision:
+                  type: string
+                  description: Effective source and compiler identity, including retained last-known-good sources.
+                desiredDigest:
+                  type: string
+                  description: SHA-256 of the desired compiled effective artifact, when available. Not a node activation claim.
+                publishedDigest:
+                  type: string
+                  description: SHA-256 of the last successfully published effective artifact. Not a node activation claim.
+                lastPublished:
+                  type: string
+                  format: date-time
+                  description: Timestamp of the last successful publication containing this source.
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - "Unknown"
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                nodesApplied:
+                  type: integer
+                  description: Fresh exact-manifest authenticated daemon self-reports, only with explicit node receipts opt-in. Not attestation or workload coverage proof.
+                lastApplied:
+                  type: string
+                  format: date-time
+                  description: Oldest measurement in a complete fresh required-node receipt set. Publication alone never sets this field.
+                receiptExpiresAt:
+                  type: string
+                  format: date-time
+                  description: Hard expiry of counted receipt evidence. Consumers must treat Applied as Unknown after this time even if controller status has not refreshed. Kubernetes status is not a live health lease.

@@ -67,4 +67,27 @@ webhooks:
         operations: ["CREATE", "UPDATE"]
         resources: ["warmorpolicies"]
         scope: Namespaced
+  {{- if .Values.controller.clusterPolicies.enabled }}
+  - name: clusterwarmorpolicies.warmor.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: {{ .Values.webhook.failurePolicy }}
+    timeoutSeconds: 5
+    matchPolicy: Equivalent
+    clientConfig:
+      service:
+        name: {{ include "warmor.webhookName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-warmor-io-v1alpha1-clusterwarmorpolicies
+        port: 443
+      {{- if not .Values.webhook.certManager.enabled }}
+      caBundle: {{ .Values.webhook.caBundle | quote }}
+      {{- end }}
+    rules:
+      - apiGroups: ["warmor.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["clusterwarmorpolicies"]
+        scope: Cluster
+  {{- end }}
 {{- end }}
