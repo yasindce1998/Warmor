@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,11 +11,13 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/yasindce1998/warmor/internal/controller"
 )
 
 // TestDeployReferencesOnlyExportedMetrics fails when a dashboard or alert
-// under deploy/ queries a warmor_* metric this package does not export, so
-// panels and alerts cannot silently go blank again.
+// under deploy/ queries a warmor_* metric this package or the controller does
+// not export, so panels and alerts cannot silently go blank again.
 func TestDeployReferencesOnlyExportedMetrics(t *testing.T) {
 	// Make every vector emit a series so Gather lists it.
 	RecordEvent("ALLOW")
@@ -43,6 +47,21 @@ func TestDeployReferencesOnlyExportedMetrics(t *testing.T) {
 	exported := map[string]bool{}
 	for _, f := range families {
 		exported[f.GetName()] = true
+	}
+	// The controller uses a private Prometheus registry exposed on its own
+	// listener; scrape it so controller alerts are checked against real output.
+	ctlRec := httptest.NewRecorder()
+	controller.New(nil, controller.Options{}).Handler().ServeHTTP(ctlRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if ctlRec.Code != http.StatusOK {
+		t.Fatalf("controller /metrics returned %d", ctlRec.Code)
+	}
+	for _, line := range strings.Split(ctlRec.Body.String(), "\n") {
+		if strings.HasPrefix(line, "# HELP ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 {
+				exported[fields[2]] = true
+			}
+		}
 	}
 
 	root := filepath.Join("..", "..", "deploy")

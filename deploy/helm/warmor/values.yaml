@@ -152,6 +152,17 @@ updateStrategy:
 
 networkPolicy:
   enabled: true
+  # Optional NetworkPolicy peer selectors restricting metrics scrapes
+  # (daemon, controller, and server metrics/health ports). Empty keeps
+  # ports reachable from any pod when the CNI permits it.
+  metricsFrom: []
+  # Optional NetworkPolicy peer selectors restricting admission webhook
+  # ingress (e.g. kube-apiserver namespace/pod selectors).
+  webhookFrom: []
+  # Optional CIDR allowlist scoping controller egress on TCP 443 and 6443.
+  apiServerCIDRs: []
+  # Optional CIDR allowlist scoping daemon egress on TCP 443.
+  daemonEgressCIDRs: []
   extraEgress: []
 
 podDisruptionBudget:
@@ -204,6 +215,19 @@ alerting:
       severity: warning
     policyMapSyncFailures:
       enabled: true
+      for: 5m
+      severity: warning
+    controllerNotReady:
+      enabled: true
+      for: 5m
+      severity: critical
+    controllerReconcileErrors:
+      enabled: true
+      for: 5m
+      severity: warning
+    controllerReconcileStale:
+      enabled: true
+      staleSeconds: 900
       for: 5m
       severity: warning
 

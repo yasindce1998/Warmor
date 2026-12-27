@@ -264,3 +264,101 @@ echo "✓ daemon evaluated the policy on a new non-root pod without terminating 
 
 echo
 echo "PASS: WarmorPolicy CRs compile, publish and hot-reload"
+
+# ---------------------------------------------------------------------------
+# Validating admission webhook phase: generate a throwaway CA + TLS cert for
+# the webhook Service, upgrade with failurePolicy=Fail, verify an invalid CR
+# is rejected at apply time and a valid selector-bearing CR is accepted.
+# ---------------------------------------------------------------------------
+if command -v openssl >/dev/null 2>&1; then
+  echo "--- enabling validating admission webhook"
+  WEBHOOK_TLS_DIR=$(mktemp -d)
+  WEBHOOK_SVC="${RELEASE}-webhook"
+  WEBHOOK_NS=$(kubectl "${KCTX[@]}" config view --minify -o jsonpath='{..namespace}')
+  WEBHOOK_NS=${WEBHOOK_NS:-default}
+  WEBHOOK_DNS="${WEBHOOK_SVC}.${WEBHOOK_NS}.svc"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -keyout "$WEBHOOK_TLS_DIR/ca.key" -out "$WEBHOOK_TLS_DIR/ca.crt" \
+    -subj "/CN=warmor-e2e-webhook-ca" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$WEBHOOK_TLS_DIR/tls.key" -out "$WEBHOOK_TLS_DIR/tls.csr" \
+    -subj "/CN=${WEBHOOK_DNS}" >/dev/null 2>&1
+  cat >"$WEBHOOK_TLS_DIR/ext.cnf" <<EOF
+subjectAltName=DNS:${WEBHOOK_DNS},DNS:${WEBHOOK_DNS}.cluster.local
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+EOF
+  openssl x509 -req -in "$WEBHOOK_TLS_DIR/tls.csr" \
+    -CA "$WEBHOOK_TLS_DIR/ca.crt" -CAkey "$WEBHOOK_TLS_DIR/ca.key" -CAcreateserial \
+    -days 1 -extfile "$WEBHOOK_TLS_DIR/ext.cnf" \
+    -out "$WEBHOOK_TLS_DIR/tls.crt" >/dev/null 2>&1
+  kubectl "${KCTX[@]}" create secret tls "${RELEASE}-webhook-e2e-tls" \
+    --cert="$WEBHOOK_TLS_DIR/tls.crt" --key="$WEBHOOK_TLS_DIR/tls.key" \
+    --dry-run=client -o yaml | kubectl "${KCTX[@]}" apply -f -
+  CA_BUNDLE=$(base64 <"$WEBHOOK_TLS_DIR/ca.crt" | tr -d '\n')
+  rm -rf "$WEBHOOK_TLS_DIR"
+
+  helm upgrade "$RELEASE" deploy/helm/warmor/ \
+    --set image.repository="$(echo "$IMAGE" | cut -d: -f1)" \
+    --set image.tag="$(echo "$IMAGE" | cut -d: -f2)" \
+    --set image.pullPolicy=Never \
+    --set controller.enabled=true \
+    --set controller.image.repository="$(echo "$CTL_IMAGE" | cut -d: -f1)" \
+    --set controller.image.tag="$(echo "$CTL_IMAGE" | cut -d: -f2)" \
+    --set controller.image.pullPolicy=Never \
+    --set webhook.enabled=true \
+    --set webhook.failurePolicy=Fail \
+    --set webhook.existingSecret="${RELEASE}-webhook-e2e-tls" \
+    --set webhook.caBundle="$CA_BUNDLE" \
+    --wait --timeout 300s
+
+  echo "--- checking admission webhook rejects invalid WarmorPolicy"
+  if kubectl "${KCTX[@]}" apply -f - >/dev/null 2>&1 <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: WarmorPolicy
+metadata:
+  name: e2e-invalid
+spec:
+  name: e2e-invalid
+  version: 1
+  defaultAction: allow
+  rules:
+    - name: bad-condition
+      event: process
+      conditions:
+        all:
+          - bogus_field: { eq: "nope" }
+      action: deny
+EOF
+  then
+    echo "error: admission webhook accepted invalid WarmorPolicy e2e-invalid" >&2
+    exit 1
+  fi
+  echo "✓ admission webhook rejected invalid WarmorPolicy"
+
+  echo "--- checking admission webhook accepts valid selector-bearing WarmorPolicy"
+  kubectl "${KCTX[@]}" apply -f - <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: WarmorPolicy
+metadata:
+  name: e2e-selector-pending
+spec:
+  name: e2e-selector-pending
+  version: 1
+  defaultAction: allow
+  selector: {}
+  rules:
+    - name: allow-exec
+      event: process
+      conditions:
+        all:
+          - path: { glob: "/var/tmp/warmor-unused-*" }
+      action: allow
+EOF
+  kubectl "${KCTX[@]}" delete warmorpolicy e2e-selector-pending --wait=true
+  echo
+  echo "PASS: validating admission webhook enforces WarmorPolicy validation"
+else
+  echo "ℹ openssl not found; skipping admission webhook phase"
+fi

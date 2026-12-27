@@ -122,6 +122,17 @@
     "podDisruptionBudget": {"type": "object", "properties": {
       "enabled": {"type": "boolean"}, "minAvailable": {"type": "integer", "minimum": 0}
     }},
+    "networkPolicy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "metricsFrom": {"type": "array", "items": {"type": "object"}},
+        "webhookFrom": {"type": "array", "items": {"type": "object"}},
+        "apiServerCIDRs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$|^[0-9A-Fa-f:]+/[0-9]{1,3}$"}},
+        "daemonEgressCIDRs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$|^[0-9A-Fa-f:]+/[0-9]{1,3}$"}},
+        "extraEgress": {"type": "array", "items": {"type": "object"}}
+      }
+    },
     "serviceAccount": {"type": "object", "properties": {"create": {"type": "boolean"}, "name": {"type": "string"}}},
     "policy": {"type": "object", "additionalProperties": false, "properties": {"existingConfigMap": {"type": "string"}}}
   }

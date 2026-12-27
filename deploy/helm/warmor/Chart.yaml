@@ -3,13 +3,25 @@ name: warmor
 description: WASM-powered cross-platform security enforcer
 type: application
 version: 0.5.0
-appVersion: "0.4.0"
+appVersion: "0.4.2"
 keywords:
   - security
   - ebpf
   - wasm
   - runtime-security
+  - kubernetes
 home: https://github.com/yasindce1998/warmor
+sources:
+  - https://github.com/yasindce1998/Warmor
 maintainers:
   - name: Mohammed Yasin
     url: https://github.com/yasindce1998
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/prerelease: "true"
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://github.com/yasindce1998/Warmor/tree/main/docs
+    - name: Runtime safety guide
+      url: https://github.com/yasindce1998/Warmor/blob/main/deploy/helm/warmor/RUNTIME-SAFETY.md

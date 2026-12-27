@@ -17,7 +17,11 @@ spec:
     - Ingress
     - Egress
   ingress:
-    - ports:
+    - {{- with .Values.networkPolicy.metricsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
         - port: {{ .Values.daemon.metricsPort }}
           protocol: TCP
   egress:
@@ -26,7 +30,14 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    - ports:
+    - {{- with .Values.networkPolicy.daemonEgressCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
         - port: 443
           protocol: TCP
     {{- with .Values.networkPolicy.extraEgress }}
@@ -72,7 +83,11 @@ spec:
     # Health probes (/health, /ready) and optional Prometheus metrics (fleet
     # drift gauges). Neither listener serves policy or admin data; all policy
     # and admin traffic goes through authenticated TLS on 8443.
-    - ports:
+    - {{- with .Values.networkPolicy.metricsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
         - port: 9090
           protocol: TCP
         {{- if gt (int .Values.server.metricsPort) 0 }}
@@ -112,11 +127,19 @@ spec:
     - Ingress
     - Egress
   ingress:
-    - ports:
+    - {{- with .Values.networkPolicy.metricsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
         - port: 9091
           protocol: TCP
     {{- if .Values.webhook.enabled }}
-    - ports:
+    - {{- with .Values.networkPolicy.webhookFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
         - port: {{ .Values.webhook.port }}
           protocol: TCP
     {{- end }}
@@ -145,7 +168,14 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    - ports:
+    - {{- with .Values.networkPolicy.apiServerCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
         - port: 443
           protocol: TCP
         - port: 6443

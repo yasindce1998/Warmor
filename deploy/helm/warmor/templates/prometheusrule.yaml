@@ -82,4 +82,36 @@ spec:
             summary: "Kernel policy map writes failing on {{ "{{" }} $labels.instance {{ "}}" }}"
             description: "Decisions cannot be written to the kernel policy map; they are still enforced in userspace, without the kernel fast path."
         {{- end }}
+        {{- if .Values.controller.enabled }}
+        {{- if .Values.alerting.rules.controllerNotReady.enabled }}
+        - alert: WarmorControllerNotReady
+          expr: warmor_controller_ready == 0
+          for: {{ .Values.alerting.rules.controllerNotReady.for }}
+          labels:
+            severity: {{ .Values.alerting.rules.controllerNotReady.severity }}
+          annotations:
+            summary: "Warmor controller is not ready on {{ "{{" }} $labels.instance {{ "}}" }}"
+            description: "WarmorPolicy controller has had no successful local reconciliation for more than {{ .Values.alerting.rules.controllerNotReady.for }}."
+        {{- end }}
+        {{- if .Values.alerting.rules.controllerReconcileErrors.enabled }}
+        - alert: WarmorControllerReconcileErrors
+          expr: sum(rate(warmor_controller_reconciliations_total{result="error"}[5m])) by (instance) > 0
+          for: {{ .Values.alerting.rules.controllerReconcileErrors.for }}
+          labels:
+            severity: {{ .Values.alerting.rules.controllerReconcileErrors.severity }}
+          annotations:
+            summary: "Warmor controller reconciliation errors on {{ "{{" }} $labels.instance {{ "}}" }}"
+            description: "WarmorPolicy controller reconciliations have been failing for more than {{ .Values.alerting.rules.controllerReconcileErrors.for }}."
+        {{- end }}
+        {{- if .Values.alerting.rules.controllerReconcileStale.enabled }}
+        - alert: WarmorControllerReconcileStale
+          expr: warmor_controller_last_success_timestamp_seconds > 0 and (time() - warmor_controller_last_success_timestamp_seconds) > {{ .Values.alerting.rules.controllerReconcileStale.staleSeconds }}
+          for: {{ .Values.alerting.rules.controllerReconcileStale.for }}
+          labels:
+            severity: {{ .Values.alerting.rules.controllerReconcileStale.severity }}
+          annotations:
+            summary: "Warmor controller reconciliation is stale on {{ "{{" }} $labels.instance {{ "}}" }}"
+            description: "Last successful local reconciliation is older than {{ .Values.alerting.rules.controllerReconcileStale.staleSeconds }} seconds."
+        {{- end }}
+        {{- end }}
 {{- end }}
