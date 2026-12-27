@@ -35,6 +35,11 @@ rules:
     resources: ["leases"]
     verbs: ["get", "create", "update"]
   {{- end }}
+  {{- if .Values.controller.emitEvents }}
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -67,6 +72,11 @@ rules:
   - apiGroups: ["warmor.io"]
     resources: ["warmorpolicies/status"]
     verbs: ["update"]
+  {{- if .Values.controller.emitEvents }}
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -155,6 +165,9 @@ spec:
             - {{ .Values.controller.resyncPeriod | quote }}
             - "--metrics-address"
             - ":9091"
+            {{- if .Values.controller.emitEvents }}
+            - "--emit-events"
+            {{- end }}
             {{- if .Values.controller.leaderElection.enabled }}
             - "--leader-election"
             - {{ printf "--leader-election-namespace=%s" .Release.Namespace | quote }}
