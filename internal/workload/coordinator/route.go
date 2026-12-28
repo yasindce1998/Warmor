@@ -61,10 +61,16 @@ func RouteWithView(m *manifest.Manifest, v View, cgroupID uint64, lifetime strin
 		}
 		return RouteDecision{Epoch: epoch, Reason: reason, Selection: sel}, nil
 	case workload.UnknownCgroup:
-		if positiveHostEvidence && v.Ready() && v.Epoch() == epoch {
+		if !v.Ready() || v.Epoch() != epoch {
+			return unknown(Unavailable, 0)
+		}
+		if positiveHostEvidence {
 			sel, err := m.SelectKnownHost()
 			if err != nil {
 				return RouteDecision{}, err
+			}
+			if !v.Ready() || v.Epoch() != epoch {
+				return unknown(Unavailable, 0)
 			}
 			return RouteDecision{Epoch: epoch, Reason: reason, Selection: sel}, nil
 		}
