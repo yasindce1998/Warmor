@@ -582,6 +582,40 @@ EOF
   echo "$SRV_METRICS"
   echo
   echo "PASS: server.enabled mTLS single-writer deployment and daemon registration"
+
+  # -------------------------------------------------------------------------
+  # Minimal capability profile phase (daemon.dropSysAdmin=true): upgrade the
+  # live daemon to omit CAP_SYS_ADMIN while retaining CAP_BPF + CAP_PERFMON,
+  # then verify Ready rollout, eBPF load status, policy load, and mTLS reg.
+  # -------------------------------------------------------------------------
+  echo "--- verifying daemon.dropSysAdmin=true (no CAP_SYS_ADMIN)"
+  helm upgrade "$SRV_RELEASE" deploy/helm/warmor/ -n "$SRV_NS" \
+    --reuse-values \
+    --set daemon.dropSysAdmin=true \
+    --wait --timeout 180s
+  kubectl "${KCTX[@]}" -n "$SRV_NS" rollout status "daemonset/${SRV_RELEASE}" --timeout=120s
+  DROP_CAPS=$(kubectl "${KCTX[@]}" -n "$SRV_NS" get pod \
+    -l "app.kubernetes.io/instance=${SRV_RELEASE},component=daemon" \
+    -o jsonpath='{.items[0].spec.containers[?(@.name=="warmor")].securityContext.capabilities.add}')
+  echo "daemon capabilities.add: $DROP_CAPS"
+  echo "$DROP_CAPS" | grep -q '"BPF"' || {
+    echo "error: expected BPF in daemon capabilities.add: $DROP_CAPS" >&2; exit 1; }
+  echo "$DROP_CAPS" | grep -q '"PERFMON"' || {
+    echo "error: expected PERFMON in daemon capabilities.add: $DROP_CAPS" >&2; exit 1; }
+  if echo "$DROP_CAPS" | grep -q '"SYS_ADMIN"'; then
+    echo "error: SYS_ADMIN unexpectedly present when daemon.dropSysAdmin=true: $DROP_CAPS" >&2
+    exit 1
+  fi
+  wait_for "daemon mTLS registration with daemon.dropSysAdmin=true" 120 daemon_registered
+  DROP_METRICS=$(curl -sf --max-time 5 "http://$NODE_IP:9090/metrics" 2>/dev/null \
+    | grep -E '^warmor_(policy_info|ebpf_loader_status)' || true)
+  echo "$DROP_METRICS"
+  echo "$DROP_METRICS" | grep -Eq '^warmor_policy_info\{path="/var/lib/warmor/policy\.wasm"' || {
+    echo "error: policy_info metric missing with daemon.dropSysAdmin=true" >&2; exit 1; }
+  echo "$DROP_METRICS" | grep -q '^warmor_ebpf_loader_status 1' || {
+    echo "error: ebpf_loader_status is not 1 with daemon.dropSysAdmin=true" >&2; exit 1; }
+  echo
+  echo "PASS: daemon.dropSysAdmin=true runs without CAP_SYS_ADMIN"
 else
   echo "ℹ openssl not found; skipping server.enabled smoke phase"
 fi
