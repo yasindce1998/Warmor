@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,17 @@ func phase3ArtifactDir(t *testing.T) string {
 		t.Fatal("WARMOR_PHASE3_ARTIFACTS must be set to the prepared artifact directory")
 	}
 	return dir
+}
+
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate free metrics port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
 }
 
 // TestPreparePhase3VMArtifacts runs on the build host only to compile two
@@ -480,7 +492,7 @@ func TestPhase3VM_SignedAssignmentGenerations(t *testing.T) {
 	pA, vA := verifyAssignmentVM(t, assignPriv, assignPub, target, 1, 1, metaA, modA, clock)
 	_, vB := verifyAssignmentVM(t, assignPriv, assignPub, target, 2, 2, metaB, modB, clock)
 	if g, gErr := New(context.Background(), pathA, &Options{
-		MetricsPort: -1, LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
+		MetricsPort: freeTCPPort(t), LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
 		AtomicGenerations: true, PolicyVerifyKey: artPub, SignedAssignment: &pA,
 	}); !errors.Is(gErr, errSignedAssignmentGenerationsStartup) || g != nil {
 		t.Fatalf("startup refusal guard changed: e=%v err=%v", g, gErr)
@@ -495,7 +507,7 @@ func TestPhase3VM_SignedAssignmentGenerations(t *testing.T) {
 	defer func() { newPlatform = oldNew }()
 
 	e, err := New(context.Background(), pathA, &Options{
-		MetricsPort: -1, LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
+		MetricsPort: freeTCPPort(t), LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
 		AtomicGenerations: true, PolicyVerifyKey: artPub, CgroupFilter: []string{cgPath},
 	})
 	if err != nil {
@@ -687,7 +699,7 @@ func TestPhase3VM_ControllerPublicationGenerations(t *testing.T) {
 	// Production refusal guard remains intact.
 	guardPlat := newVMFaultPlatform(t, platform.Config{AuditMode: true, RequireLSM: true, CgroupFilter: []string{cgPath}})
 	if g, gErr := NewControllerPublication(context.Background(), v1, &Options{
-		Platform: guardPlat, AuditMode: true, RequireLSM: true, AtomicGenerations: true, MetricsPort: -1,
+		Platform: guardPlat, AuditMode: true, RequireLSM: true, AtomicGenerations: true, MetricsPort: freeTCPPort(t),
 	}, func() error { return store.Commit(v1, trust) }); !errors.Is(gErr, errSignedControllerAuditOnly) || g != nil {
 		_ = guardPlat.Close()
 		t.Fatalf("signed controller + atomic refusal guard changed: e=%v err=%v", g, gErr)
@@ -696,7 +708,7 @@ func TestPhase3VM_ControllerPublicationGenerations(t *testing.T) {
 
 	vmPlat := newVMFaultPlatform(t, platform.Config{AuditMode: true, RequireLSM: true, CgroupFilter: []string{cgPath}})
 	e, err := NewControllerPublication(context.Background(), v1, &Options{
-		Platform: vmPlat, AuditMode: true, RequireLSM: true, MetricsPort: -1,
+		Platform: vmPlat, AuditMode: true, RequireLSM: true, MetricsPort: freeTCPPort(t),
 	}, func() error { return store.Commit(v1, trust) })
 	if err != nil {
 		t.Fatal(err)
@@ -850,7 +862,7 @@ func TestPhase3VM_SupervisedSignedAssignment(t *testing.T) {
 			// Production refusal guard remains intact in both legacy and atomic modes.
 			cfg := hostBase
 			if g, gErr := New(context.Background(), pathA, &Options{
-				MetricsPort: -1, LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
+				MetricsPort: freeTCPPort(t), LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
 				AtomicGenerations: tc.atomic, PolicyVerifyKey: artPub,
 				SupervisedBackend: &cfg, SignedAssignment: &pA,
 			}); !errors.Is(gErr, errSignedDaemonSupervisedUnsupported) || g != nil {
@@ -866,7 +878,7 @@ func TestPhase3VM_SupervisedSignedAssignment(t *testing.T) {
 			defer func() { newPlatform = oldNew }()
 
 			e, err := New(context.Background(), pathA, &Options{
-				MetricsPort: -1, LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
+				MetricsPort: freeTCPPort(t), LSMEnforce: true, RequireLSM: true, DefaultDeny: true,
 				AtomicGenerations: tc.atomic, PolicyVerifyKey: artPub,
 				SupervisedBackend: &cfg, CgroupFilter: []string{cgPath},
 			})
