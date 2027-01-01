@@ -888,3 +888,46 @@ func TestHelmClusterPolicies(t *testing.T) {
 		})
 	}
 }
+
+func TestHelmControllerPodDisruptionBudget(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm unavailable")
+	}
+	foundPDB := false
+	for _, doc := range renderChart(t,
+		"controller.enabled=true",
+		"controller.replicas=2",
+		"controller.leaderElection.enabled=true",
+		"controller.podDisruptionBudget.enabled=true",
+	) {
+		if doc["kind"] == "PodDisruptionBudget" && object(doc, "metadata")["name"] == "safety-warmor-controller" {
+			spec := object(doc, "spec")
+			sel := object(spec, "selector", "matchLabels")
+			if fmt.Sprint(spec["minAvailable"]) != "1" || sel["component"] != "controller" {
+				t.Fatalf("unexpected controller PDB spec: %+v", spec)
+			}
+			foundPDB = true
+		}
+	}
+	if !foundPDB {
+		t.Fatal("expected controller PodDisruptionBudget when controller.podDisruptionBudget.enabled=true and replicas=2")
+	}
+
+	for _, bad := range []struct {
+		name string
+		sets []string
+	}{
+		{"without controller", []string{"controller.podDisruptionBudget.enabled=true"}},
+		{"single replica", []string{"controller.enabled=true", "controller.replicas=1", "controller.podDisruptionBudget.enabled=true"}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			args := []string{"template", "safety", "helm/warmor"}
+			for _, s := range bad.sets {
+				args = append(args, "--set", s)
+			}
+			if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {
+				t.Fatalf("expected helm template failure for %s, got success:\n%s", bad.name, out)
+			}
+		})
+	}
+}
