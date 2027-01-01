@@ -139,22 +139,21 @@ func requirePhase3VM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(initExe, "vimto") {
+	if filepath.Base(initExe) != "vimto" {
 		t.Fatalf("refusing non-vimto /proc/1/exe=%q", initExe)
 	}
 	ports, err := filepath.Glob("/sys/class/virtio-ports/*/name")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sawVimtoPort := false
+	seenPorts := map[string]bool{}
 	for _, p := range ports {
-		b, err := os.ReadFile(p)
-		if err == nil && strings.Contains(string(b), "vimto") {
-			sawVimtoPort = true
+		if b, err := os.ReadFile(p); err == nil {
+			seenPorts[strings.TrimSpace(string(b))] = true
 		}
 	}
-	if !sawVimtoPort {
-		t.Fatal("refusing VM test without vimto virtio port identity")
+	if !seenPorts["ctrl"] || !seenPorts["stdio"] {
+		t.Fatalf("refusing VM test without vimto ctrl/stdio virtio ports (seen=%v)", seenPorts)
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("Phase 3 VM test must run as root inside vimto")
@@ -892,11 +891,29 @@ func TestPhase3VM_SupervisedSignedAssignment(t *testing.T) {
 			oldHost := supervisedHost(t, e.evaluator)
 			badPolicy := pB
 			badPolicy.Compiler = "wrong-compiler"
-			if err := e.activatePolicy(pathB, &badPolicy, func() error {
-				t.Fatal("mismatched compiler must not commit")
-				return nil
-			}, nil, nil); !errors.Is(err, assignment.ErrCompatibility) {
-				t.Fatalf("expected ErrCompatibility, got %v", err)
+			if tc.atomic {
+				if err := e.activatePolicy(pathB, &badPolicy, func() error {
+					t.Fatal("atomic activatePolicy refusal guard bypassed")
+					return nil
+				}, nil, nil); !errors.Is(err, errSignedAssignmentGenerationsActivate) {
+					t.Fatalf("expected errSignedAssignmentGenerationsActivate, got %v", err)
+				}
+				if err := e.activateGenerationCandidate(generationCandidateSpec{
+					path:  pathB,
+					check: func(ev Evaluator) error { return e.checkAssignment(ev, badPolicy) },
+				}, func() error {
+					t.Fatal("mismatched compiler must not commit")
+					return nil
+				}, nil); !errors.Is(err, assignment.ErrCompatibility) {
+					t.Fatalf("expected ErrCompatibility, got %v", err)
+				}
+			} else {
+				if err := e.activatePolicy(pathB, &badPolicy, func() error {
+					t.Fatal("mismatched compiler must not commit")
+					return nil
+				}, nil, nil); !errors.Is(err, assignment.ErrCompatibility) {
+					t.Fatalf("expected ErrCompatibility, got %v", err)
+				}
 			}
 			if e.evaluator != oldHost {
 				t.Fatal("rejected candidate replaced live host")
@@ -930,7 +947,11 @@ func TestPhase3VM_SupervisedSignedAssignment(t *testing.T) {
 				commitCalls++
 				return store.Commit(vB, "revision-2", badClock)
 			}
-			err = e.activatePolicy(pathB, &pB, commitB, nil, nil)
+			candB := generationCandidateSpec{
+				path:  pathB,
+				check: func(ev Evaluator) error { return e.checkAssignment(ev, pB) },
+			}
+			err = e.activateGenerationCandidate(candB, commitB, nil)
 			if !errors.Is(err, ErrActivationPending) || !errors.Is(err, assignment.ErrClock) {
 				t.Fatalf("expected ErrActivationPending+ErrClock, got %v", err)
 			}
@@ -948,11 +969,14 @@ func TestPhase3VM_SupervisedSignedAssignment(t *testing.T) {
 				t.Fatalf("reopened store leaked pending commit: %+v %v", snap, sErr)
 			}
 			// Pending mismatch refused without spawning a 3rd host.
-			if err := e.activatePolicy(pathA, &pA, func() error { return nil }, nil, nil); !errors.Is(err, ErrActivationPending) {
+			if err := e.activateGenerationCandidate(generationCandidateSpec{
+				path:  pathA,
+				check: func(ev Evaluator) error { return e.checkAssignment(ev, pA) },
+			}, func() error { return nil }, nil); !errors.Is(err, ErrActivationPending) {
 				t.Fatalf("expected pending mismatch refusal, got %v", err)
 			}
 			badClock = clock
-			if err := e.activatePolicy(pathB, &pB, commitB, nil, nil); err != nil {
+			if err := e.activateGenerationCandidate(candB, commitB, nil); err != nil {
 				t.Fatalf("retry of pending revision-2 failed: %v", err)
 			}
 			if _, err := oldHost.Evaluate(context.Background(), nil); !errors.Is(err, policyhost.ErrClosed) {
