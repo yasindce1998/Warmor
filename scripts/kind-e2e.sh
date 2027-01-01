@@ -43,6 +43,15 @@ collect_diagnostics() {
       -l "app.kubernetes.io/instance=$RELEASE,component=$component" -c "$container" \
       --previous --tail=100 --timestamps=true --prefix=true || true
   done
+  if kubectl "${KCTX[@]}" --request-timeout=10s get namespace warmor-server-e2e >/dev/null 2>&1; then
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-server-e2e get deployments,daemonsets,pvc,pods -o wide || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-server-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-srv,component=server" -c server \
+      --tail=100 --timestamps=true --prefix=true || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-server-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-srv,component=daemon" -c warmor \
+      --tail=100 --timestamps=true --prefix=true || true
+  fi
 }
 
 cleanup() {
@@ -461,4 +470,112 @@ EOF
   echo "PASS: validating admission webhook, ClusterWarmorPolicy, emitEvents, PDB, and Lease failover"
 else
   echo "ℹ openssl not found; skipping admission webhook phase"
+fi
+
+# ---------------------------------------------------------------------------
+# Standalone policy server phase (server.enabled=true): uninstall the
+# controller/webhook release to free host port 9090, provision mTLS/JWT
+# Secrets for a separate namespace, install single-writer warmor-server with
+# RWO PVC + daemon mTLS client, and verify registration and metrics.
+# ---------------------------------------------------------------------------
+if command -v openssl >/dev/null 2>&1; then
+  echo "--- preparing server.enabled mTLS smoke test"
+  SRV_TAG="warmor-server:e2e"
+  SRV_IMAGE="${WARMOR_SERVER_IMAGE:-}"
+  if [ -z "$SRV_IMAGE" ]; then
+    echo "--- building server image $SRV_TAG"
+    docker build -f deploy/Dockerfile --target server -t "$SRV_TAG" "$(dirname "$0")/.."
+    SRV_IMAGE="$SRV_TAG"
+  fi
+  kind load docker-image "$SRV_IMAGE" --name "$CLUSTER"
+
+  echo "--- uninstalling controller release to free host port 9090"
+  helm uninstall "$RELEASE" --wait --timeout 180s
+
+  SRV_RELEASE="warmor-srv"
+  SRV_NS="warmor-server-e2e"
+  SRV_SVC="${SRV_RELEASE}-server"
+  SRV_DNS="${SRV_SVC}.${SRV_NS}.svc"
+  NODE_NAME=$(kubectl "${KCTX[@]}" get nodes -o jsonpath='{.items[0].metadata.name}')
+  SRV_TLS_DIR=$(mktemp -d)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -keyout "$SRV_TLS_DIR/ca.key" -out "$SRV_TLS_DIR/ca.crt" \
+    -subj "/CN=warmor-e2e-server-ca" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$SRV_TLS_DIR/tls.key" -out "$SRV_TLS_DIR/tls.csr" \
+    -subj "/CN=${SRV_DNS}" >/dev/null 2>&1
+  cat >"$SRV_TLS_DIR/server.ext" <<EOF
+subjectAltName=DNS:${SRV_DNS},DNS:${SRV_DNS}.cluster.local
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+EOF
+  openssl x509 -req -in "$SRV_TLS_DIR/tls.csr" \
+    -CA "$SRV_TLS_DIR/ca.crt" -CAkey "$SRV_TLS_DIR/ca.key" -CAcreateserial \
+    -days 1 -extfile "$SRV_TLS_DIR/server.ext" \
+    -out "$SRV_TLS_DIR/tls.crt" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$SRV_TLS_DIR/agent.key" -out "$SRV_TLS_DIR/agent.csr" \
+    -subj "/CN=${NODE_NAME}" >/dev/null 2>&1
+  cat >"$SRV_TLS_DIR/agent.ext" <<EOF
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+EOF
+  openssl x509 -req -in "$SRV_TLS_DIR/agent.csr" \
+    -CA "$SRV_TLS_DIR/ca.crt" -CAkey "$SRV_TLS_DIR/ca.key" -CAcreateserial \
+    -days 1 -extfile "$SRV_TLS_DIR/agent.ext" \
+    -out "$SRV_TLS_DIR/agent.crt" >/dev/null 2>&1
+
+  kubectl "${KCTX[@]}" create namespace "$SRV_NS"
+  kubectl "${KCTX[@]}" -n "$SRV_NS" create secret generic warmor-srv-tls \
+    --from-file=tls.crt="$SRV_TLS_DIR/tls.crt" \
+    --from-file=tls.key="$SRV_TLS_DIR/tls.key" \
+    --from-file=ca.crt="$SRV_TLS_DIR/ca.crt"
+  kubectl "${KCTX[@]}" -n "$SRV_NS" create secret generic warmor-srv-agent-tls \
+    --from-file=agent.crt="$SRV_TLS_DIR/agent.crt" \
+    --from-file=agent.key="$SRV_TLS_DIR/agent.key" \
+    --from-file=ca.crt="$SRV_TLS_DIR/ca.crt"
+  JWT_SECRET=$(openssl rand -hex 32)
+  kubectl "${KCTX[@]}" -n "$SRV_NS" create secret generic warmor-srv-jwt \
+    --from-literal=jwt-secret="$JWT_SECRET"
+  rm -rf "$SRV_TLS_DIR"
+
+  helm install "$SRV_RELEASE" deploy/helm/warmor/ -n "$SRV_NS" \
+    --set image.repository="$(echo "$IMAGE" | cut -d: -f1)" \
+    --set image.tag="$(echo "$IMAGE" | cut -d: -f2)" \
+    --set image.pullPolicy=Never \
+    --set server.enabled=true \
+    --set server.image.repository="$(echo "$SRV_IMAGE" | cut -d: -f1)" \
+    --set server.image.tag="$(echo "$SRV_IMAGE" | cut -d: -f2)" \
+    --set server.image.pullPolicy=Never \
+    --set server.tlsSecretName=warmor-srv-tls \
+    --set server.jwtSecretName=warmor-srv-jwt \
+    --set server.agentTLSSecretName=warmor-srv-agent-tls \
+    --set server.pollInterval=5s \
+    --wait --timeout 300s
+
+  echo "--- verifying server Deployment, RWO PVC, and daemon mTLS registration"
+  kubectl "${KCTX[@]}" -n "$SRV_NS" rollout status "deployment/${SRV_SVC}" --timeout=120s
+  pvc_bound() {
+    [ "$(kubectl "${KCTX[@]}" -n "$SRV_NS" get pvc "${SRV_SVC}-state" -o jsonpath='{.status.phase}' 2>/dev/null)" = "Bound" ]
+  }
+  wait_for "server state PVC to bind" 60 pvc_bound
+  daemon_registered() {
+    kubectl "${KCTX[@]}" -n "$SRV_NS" logs -c warmor \
+      -l "app.kubernetes.io/instance=${SRV_RELEASE},component=daemon" 2>/dev/null \
+      | grep -q "Registered with policy server"
+  }
+  wait_for "daemon mTLS registration with warmor-server" 120 daemon_registered
+  SRV_POD_IP=$(kubectl "${KCTX[@]}" -n "$SRV_NS" get pod \
+    -l "app.kubernetes.io/instance=${SRV_RELEASE},component=server" \
+    -o jsonpath='{.items[0].status.podIP}')
+  kubectl "${KCTX[@]}" -n "$SRV_NS" run server-metrics-check --rm -i --restart=Never \
+    --image=curlimages/curl:latest --command -- \
+    curl -sf --max-time 5 "http://${SRV_POD_IP}:9091/metrics" | grep -q '^warmor_' || {
+      echo "error: warmor-server /metrics did not serve warmor_ metrics" >&2; exit 1; }
+  echo
+  echo "PASS: server.enabled mTLS single-writer deployment and daemon registration"
+else
+  echo "ℹ openssl not found; skipping server.enabled smoke phase"
 fi
