@@ -574,10 +574,12 @@ EOF
   SRV_POD_IP=$(kubectl "${KCTX[@]}" -n "$SRV_NS" get pod \
     -l "app.kubernetes.io/instance=${SRV_RELEASE},component=server" \
     -o jsonpath='{.items[0].status.podIP}')
-  kubectl "${KCTX[@]}" -n "$SRV_NS" run server-metrics-check --rm -i --restart=Never \
+  SRV_METRICS=$(kubectl "${KCTX[@]}" -n "$SRV_NS" run server-metrics-check --rm -i --restart=Never \
     --image=curlimages/curl:latest --command -- \
-    curl -sf --max-time 5 "http://${SRV_POD_IP}:9091/metrics" | grep -q '^warmor_' || {
-      echo "error: warmor-server /metrics did not serve warmor_ metrics" >&2; exit 1; }
+    sh -c 'curl -sf --max-time 5 "$1" | grep -E "^warmor_drift_"' _ \
+    "http://${SRV_POD_IP}:9091/metrics" 2>&1) || {
+      echo "error: warmor-server /metrics check failed: $SRV_METRICS" >&2; exit 1; }
+  echo "$SRV_METRICS"
   echo
   echo "PASS: server.enabled mTLS single-writer deployment and daemon registration"
 else
