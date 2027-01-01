@@ -57,6 +57,16 @@ collect_diagnostics() {
         | grep '^warmor_agent_registrations_total' || true
     fi
   fi
+  if kubectl "${KCTX[@]}" --request-timeout=10s get namespace warmor-receipts-e2e >/dev/null 2>&1; then
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-receipts-e2e get deployments,daemonsets,pods,warmorpolicy -o wide || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-receipts-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-rcp,component=controller" -c controller \
+      --tail=100 --timestamps=true --prefix=true || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-receipts-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-rcp,component=daemon" -c warmor \
+      --tail=-1 --timestamps=true --prefix=true 2>/dev/null \
+      | grep -v '"message":"policy_evaluation"' | tail -n 100 || true
+  fi
 }
 
 cleanup() {
@@ -616,6 +626,99 @@ EOF
     echo "error: ebpf_loader_status is not 1 with daemon.dropSysAdmin=true" >&2; exit 1; }
   echo
   echo "PASS: daemon.dropSysAdmin=true runs without CAP_SYS_ADMIN"
+
+  # -------------------------------------------------------------------------
+  # Authenticated node receipts phase (controller.nodeReceipts.enabled=true):
+  # uninstall warmor-srv to free host port 9090, provision a dedicated CA and
+  # TLS cert for the receipts Service, install warmor-rcp with the node roster,
+  # apply a WarmorPolicy, and verify Active / Applied=True / Ready=True with
+  # nodesApplied=1 and non-empty receiptExpiresAt. (Self-report, NOT attestation.)
+  # -------------------------------------------------------------------------
+  echo "--- uninstalling server release to free host port 9090"
+  helm uninstall "$SRV_RELEASE" -n "$SRV_NS" --wait --timeout 180s
+
+  RCP_RELEASE="warmor-rcp"
+  RCP_NS="warmor-receipts-e2e"
+  RCP_SVC="${RCP_RELEASE}-controller-receipts"
+  RCP_DNS="${RCP_SVC}.${RCP_NS}.svc"
+  RCP_TLS_DIR=$(mktemp -d)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -keyout "$RCP_TLS_DIR/ca.key" -out "$RCP_TLS_DIR/ca.crt" \
+    -subj "/CN=warmor-e2e-receipts-ca" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$RCP_TLS_DIR/tls.key" -out "$RCP_TLS_DIR/tls.csr" \
+    -subj "/CN=${RCP_DNS}" >/dev/null 2>&1
+  cat >"$RCP_TLS_DIR/server.ext" <<EOF
+subjectAltName=DNS:${RCP_DNS},DNS:${RCP_DNS}.cluster.local
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+EOF
+  openssl x509 -req -in "$RCP_TLS_DIR/tls.csr" \
+    -CA "$RCP_TLS_DIR/ca.crt" -CAkey "$RCP_TLS_DIR/ca.key" -CAcreateserial \
+    -days 1 -extfile "$RCP_TLS_DIR/server.ext" \
+    -out "$RCP_TLS_DIR/tls.crt" >/dev/null 2>&1
+
+  kubectl "${KCTX[@]}" create namespace "$RCP_NS"
+  kubectl "${KCTX[@]}" -n "$RCP_NS" create secret tls warmor-rcp-tls \
+    --cert="$RCP_TLS_DIR/tls.crt" --key="$RCP_TLS_DIR/tls.key"
+  kubectl "${KCTX[@]}" -n "$RCP_NS" create configmap warmor-rcp-ca \
+    --from-file=ca.crt="$RCP_TLS_DIR/ca.crt"
+  rm -rf "$RCP_TLS_DIR"
+
+  echo "--- installing warmor-rcp with controller.nodeReceipts.enabled=true"
+  helm install "$RCP_RELEASE" deploy/helm/warmor/ -n "$RCP_NS" \
+    --set image.repository="$(echo "$IMAGE" | cut -d: -f1)" \
+    --set image.tag="$(echo "$IMAGE" | cut -d: -f2)" \
+    --set image.pullPolicy=Never \
+    --set controller.enabled=true \
+    --set controller.image.repository="$(echo "$CTL_IMAGE" | cut -d: -f1)" \
+    --set controller.image.tag="$(echo "$CTL_IMAGE" | cut -d: -f2)" \
+    --set controller.image.pullPolicy=Never \
+    --set controller.replicas=1 \
+    --set controller.clusterPolicies.enabled=false \
+    --set controller.nodeReceipts.enabled=true \
+    --set controller.nodeReceipts.audience=warmor-node-receipts.e2e.internal \
+    --set controller.nodeReceipts.tlsSecretName=warmor-rcp-tls \
+    --set controller.nodeReceipts.caConfigMapName=warmor-rcp-ca \
+    --set-json "controller.nodeReceipts.requiredNodes=[\"${NODE_NAME}\"]" \
+    --set controller.nodeReceipts.maxAge=1m \
+    --wait --timeout 300s
+  kubectl "${KCTX[@]}" -n "$RCP_NS" rollout status "deployment/${RCP_RELEASE}-controller" --timeout=120s
+  kubectl "${KCTX[@]}" -n "$RCP_NS" rollout status "daemonset/${RCP_RELEASE}" --timeout=120s
+
+  echo "--- applying WarmorPolicy e2e-receipt-test"
+  kubectl "${KCTX[@]}" -n "$RCP_NS" apply -f - <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: WarmorPolicy
+metadata:
+  name: e2e-receipt-test
+spec:
+  name: e2e-receipt-test
+  version: 1
+  defaultAction: allow
+  rules:
+    - name: block-receipt-marker-exec
+      event: process
+      conditions:
+        all:
+          - path: { glob: "/var/tmp/warmor-rcp-*" }
+      action: deny
+      reason: "e2e receipt test rule"
+EOF
+
+  cr_is_active_with_receipt() {
+    [ "$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.phase}' 2>/dev/null)" = "Active" ] &&
+      [ "$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.nodesApplied}' 2>/dev/null)" = "1" ] &&
+      [ "$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.conditions[?(@.type=="Applied")].status}' 2>/dev/null)" = "True" ] &&
+      [ "$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = "True" ] &&
+      [ -n "$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.receiptExpiresAt}' 2>/dev/null)" ]
+  }
+  echo "--- waiting for WarmorPolicy e2e-receipt-test to reach Active via authenticated node receipt"
+  wait_for "WarmorPolicy e2e-receipt-test Active receipt status" 300 cr_is_active_with_receipt
+  echo "✓ e2e-receipt-test status: phase=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.phase}') nodesApplied=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.nodesApplied}') receiptExpiresAt=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.receiptExpiresAt}')"
+  echo
+  echo "PASS: controller.nodeReceipts.enabled=true reaches Active with fresh authenticated receipt"
 else
-  echo "ℹ openssl not found; skipping server.enabled smoke phase"
+  echo "ℹ openssl not found; skipping server.enabled, dropSysAdmin, and nodeReceipts smoke phases"
 fi
