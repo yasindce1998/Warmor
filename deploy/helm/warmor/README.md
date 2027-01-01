@@ -94,6 +94,7 @@ no `cargo`.
 | `controller.enabled` / `.watchAllNamespaces` / `.resyncPeriod` | `false` / `false` / `10m` | Optional WarmorPolicy controller (see [Optional controller and upgrades](#optional-controller-and-upgrades)) |
 | `controller.image.*` | `ghcr.io/yasindce1998/warmor-controller` | Controller image, pull policy and digest override |
 | `controller.replicas` / `.leaderElection.*` | `1` / disabled | Optional `coordination.k8s.io/v1` `Lease` leader election for active-passive HA controller replicas (standbys keep serving the admission webhook; incompatible with `signedPublication` and `nodeReceipts` with >1 replica) |
+| `controller.podDisruptionBudget.*` | disabled (`minAvailable: 1`) | Optional `policy/v1` `PodDisruptionBudget` for `component: controller` (requires `controller.enabled` and `controller.replicas >= 2`) |
 | `controller.emitEvents` | `false` | Emit sanitized best-effort `core/v1` `Event` objects on `WarmorPolicy` status transitions (`events` `create` RBAC) |
 | `controller.clusterPolicies.enabled` | `false` | Watch cluster-scoped `ClusterWarmorPolicy` (`cwp`) CRs alongside namespaced `WarmorPolicy` CRs (`ClusterRole` RBAC; incompatible with `nodeReceipts` and `signedPublication`) |
 | `controller.nodeReceipts.*` | disabled | Opt-in authenticated node receipts; requires audience, TLS Secret, CA ConfigMap and a complete node roster |

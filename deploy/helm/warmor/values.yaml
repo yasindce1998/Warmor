@@ -78,6 +78,11 @@ controller:
     leaseDuration: 15s
     renewDeadline: 10s
     retryPeriod: 2s
+  # Optional PodDisruptionBudget for HA controller replicas (requires
+  # controller.replicas >= 2 so node drains are not blocked).
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
   # Emit sanitized best-effort core/v1 Events on WarmorPolicy status
   # transitions so kubectl describe shows reasons/messages.
   emitEvents: false

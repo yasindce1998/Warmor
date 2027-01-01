@@ -50,6 +50,13 @@
             "retryPeriod": {"$ref": "#/definitions/duration"}
           }
         },
+        "podDisruptionBudget": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "minAvailable": {"type": "integer", "minimum": 1}
+          }
+        },
         "emitEvents": {"type": "boolean"},
         "clusterPolicies": {
           "type": "object", "additionalProperties": false,

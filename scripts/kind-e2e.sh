@@ -299,11 +299,20 @@ EOF
   CA_BUNDLE=$(base64 <"$WEBHOOK_TLS_DIR/ca.crt" | tr -d '\n')
   rm -rf "$WEBHOOK_TLS_DIR"
 
+  kubectl "${KCTX[@]}" apply -f deploy/helm/warmor/crds/clusterwarmorpolicy-crd.yaml
+  kubectl "${KCTX[@]}" wait --for=condition=Established \
+    crd/clusterwarmorpolicies.warmor.io --timeout=60s
+
   helm upgrade "$RELEASE" deploy/helm/warmor/ \
     --set image.repository="$(echo "$IMAGE" | cut -d: -f1)" \
     --set image.tag="$(echo "$IMAGE" | cut -d: -f2)" \
     --set image.pullPolicy=Never \
     --set controller.enabled=true \
+    --set controller.replicas=2 \
+    --set controller.leaderElection.enabled=true \
+    --set controller.podDisruptionBudget.enabled=true \
+    --set controller.clusterPolicies.enabled=true \
+    --set controller.emitEvents=true \
     --set controller.image.repository="$(echo "$CTL_IMAGE" | cut -d: -f1)" \
     --set controller.image.tag="$(echo "$CTL_IMAGE" | cut -d: -f2)" \
     --set controller.image.pullPolicy=Never \
@@ -312,6 +321,12 @@ EOF
     --set webhook.existingSecret="${RELEASE}-webhook-e2e-tls" \
     --set webhook.caBundle="$CA_BUNDLE" \
     --wait --timeout 300s
+
+  echo "--- verifying HA controller PDB and both replicas Ready (standby returns 200 STANDBY)"
+  kubectl "${KCTX[@]}" get poddisruptionbudget "${RELEASE}-controller" \
+    -o jsonpath='{.spec.minAvailable}' | grep -qx '1' || {
+      echo "error: controller PodDisruptionBudget missing or unexpected minAvailable" >&2; exit 1; }
+  kubectl "${KCTX[@]}" rollout status "deployment/${RELEASE}-controller" --timeout=120s
 
   echo "--- checking admission webhook rejects invalid WarmorPolicy"
   if kubectl "${KCTX[@]}" apply -f - >/dev/null 2>&1 <<'EOF'
@@ -337,6 +352,30 @@ EOF
   fi
   echo "✓ admission webhook rejected invalid WarmorPolicy"
 
+  echo "--- checking admission webhook rejects invalid ClusterWarmorPolicy"
+  if kubectl "${KCTX[@]}" apply -f - >/dev/null 2>&1 <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: ClusterWarmorPolicy
+metadata:
+  name: e2e-cluster-invalid
+spec:
+  name: e2e-cluster-invalid
+  version: 1
+  defaultAction: allow
+  rules:
+    - name: bad-condition
+      event: process
+      conditions:
+        all:
+          - bogus_field: { eq: "nope" }
+      action: deny
+EOF
+  then
+    echo "error: admission webhook accepted invalid ClusterWarmorPolicy e2e-cluster-invalid" >&2
+    exit 1
+  fi
+  echo "✓ admission webhook rejected invalid ClusterWarmorPolicy"
+
   echo "--- checking admission webhook accepts valid selector-bearing WarmorPolicy"
   kubectl "${KCTX[@]}" apply -f - <<'EOF'
 apiVersion: warmor.io/v1alpha1
@@ -357,8 +396,69 @@ spec:
       action: allow
 EOF
   kubectl "${KCTX[@]}" delete warmorpolicy e2e-selector-pending --wait=true
+
+  echo "--- verifying ClusterWarmorPolicy compiles, publishes, and emits Events"
+  kubectl "${KCTX[@]}" apply -f - <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: ClusterWarmorPolicy
+metadata:
+  name: e2e-cluster-test
+spec:
+  name: e2e-cluster-test
+  version: 1
+  defaultAction: allow
+  rules:
+    - name: allow-cluster-probe
+      event: process
+      conditions:
+        all:
+          - path: { glob: "/var/tmp/warmor-cluster-*" }
+      action: allow
+EOF
+  cwp_is_published() {
+    [ "$(kubectl "${KCTX[@]}" get clusterwarmorpolicy e2e-cluster-test -o jsonpath='{.status.phase}' 2>/dev/null)" = "Published" ]
+  }
+  wait_for "ClusterWarmorPolicy e2e-cluster-test publication" 180 cwp_is_published
+  cm_has_cwp() {
+    kubectl "${KCTX[@]}" get configmap "$EFFECTIVE_CM" \
+      -o jsonpath='{.metadata.annotations.warmor\.io/sources}' 2>/dev/null | grep -q 'cluster/e2e-cluster-test'
+  }
+  wait_for "the effective policy to include cluster/e2e-cluster-test" 60 cm_has_cwp
+  cwp_event_emitted() {
+    kubectl "${KCTX[@]}" get events \
+      --field-selector "involvedObject.kind=ClusterWarmorPolicy,involvedObject.name=e2e-cluster-test" \
+      -o name 2>/dev/null | grep -q '^event/'
+  }
+  wait_for "ClusterWarmorPolicy Event emission" 60 cwp_event_emitted
+  echo "✓ ClusterWarmorPolicy published with effective-policy source and core/v1 Event"
+
+  echo "--- verifying Lease leader-election failover"
+  LEASE_NAME="${RELEASE}-leader"
+  lease_holder() {
+    kubectl "${KCTX[@]}" get lease "$LEASE_NAME" -o jsonpath='{.spec.holderIdentity}' 2>/dev/null || true
+  }
+  has_lease_holder() {
+    [ -n "$(lease_holder)" ]
+  }
+  wait_for "leader Lease acquisition" 60 has_lease_holder
+  OLD_LEADER=$(lease_holder)
+  [ -n "$OLD_LEADER" ] || { echo "error: empty leader Lease holderIdentity" >&2; exit 1; }
+  echo "✓ initial leader: $OLD_LEADER"
+  kubectl "${KCTX[@]}" delete pod "$OLD_LEADER" --wait=false
+  leader_changed() {
+    local cur
+    cur=$(lease_holder)
+    [ -n "$cur" ] && [ "$cur" != "$OLD_LEADER" ]
+  }
+  wait_for "standby leader Lease failover" 90 leader_changed
+  NEW_LEADER=$(lease_holder)
+  echo "✓ failover leader: $NEW_LEADER"
+  kubectl "${KCTX[@]}" rollout status "deployment/${RELEASE}-controller" --timeout=120s
+  cwp_is_published || { echo "error: ClusterWarmorPolicy lost Published status after failover" >&2; exit 1; }
+  kubectl "${KCTX[@]}" delete clusterwarmorpolicy e2e-cluster-test --wait=true
+
   echo
-  echo "PASS: validating admission webhook enforces WarmorPolicy validation"
+  echo "PASS: validating admission webhook, ClusterWarmorPolicy, emitEvents, PDB, and Lease failover"
 else
   echo "ℹ openssl not found; skipping admission webhook phase"
 fi

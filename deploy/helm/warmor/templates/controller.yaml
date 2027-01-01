@@ -317,4 +317,20 @@ spec:
         {{- $_ := set $nodeSelector "kubernetes.io/hostname" $signed.controllerNode }}
         {{- end }}
         {{- toYaml $nodeSelector | nindent 8 }}
+{{- if .Values.controller.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "warmor.controllerName" . }}
+  labels:
+    {{- include "warmor.labels" . | nindent 4 }}
+    component: controller
+spec:
+  minAvailable: {{ .Values.controller.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "warmor.selectorLabels" . | nindent 6 }}
+      component: controller
+{{- end }}
 {{- end }}

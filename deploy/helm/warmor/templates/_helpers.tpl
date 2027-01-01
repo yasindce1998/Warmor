@@ -258,6 +258,14 @@ suffixed resources remain distinguishable for long release names.
 {{- fail "controller.clusterPolicies.enabled cannot be combined with controller.nodeReceipts yet" -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.controller.podDisruptionBudget.enabled -}}
+{{- if not .Values.controller.enabled -}}
+{{- fail "controller.podDisruptionBudget.enabled requires controller.enabled" -}}
+{{- end -}}
+{{- if lt (int .Values.controller.replicas) 2 -}}
+{{- fail "controller.podDisruptionBudget.enabled requires controller.replicas >= 2" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "warmor.leaderLeaseName" -}}
