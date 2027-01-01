@@ -67,6 +67,20 @@ collect_diagnostics() {
       --tail=-1 --timestamps=true --prefix=true 2>/dev/null \
       | grep -v '"message":"policy_evaluation"' | tail -n 100 || true
   fi
+  if kubectl "${KCTX[@]}" --request-timeout=10s get namespace warmor-signed-e2e >/dev/null 2>&1; then
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-signed-e2e get deployments,daemonsets,pods,warmorpolicy -o wide || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-signed-e2e get configmap warmor-sig-signed-policy -o jsonpath='{.metadata.annotations}{"\n"}' || true
+    for epod in enroll-ctl enroll-dm; do
+      kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-signed-e2e logs "pod/$epod" --timestamps=true 2>/dev/null || true
+    done
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-signed-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-sig,component=controller" -c controller \
+      --tail=100 --timestamps=true --prefix=true || true
+    kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-signed-e2e logs \
+      -l "app.kubernetes.io/instance=warmor-sig,component=daemon" -c warmor \
+      --tail=-1 --timestamps=true --prefix=true 2>/dev/null \
+      | grep -v '"message":"policy_evaluation"' | tail -n 100 || true
+  fi
 }
 
 cleanup() {
@@ -719,6 +733,168 @@ EOF
   echo "✓ e2e-receipt-test status: phase=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.phase}') nodesApplied=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.nodesApplied}') receiptExpiresAt=$(kubectl "${KCTX[@]}" -n "$RCP_NS" get warmorpolicy e2e-receipt-test -o jsonpath='{.status.receiptExpiresAt}')"
   echo
   echo "PASS: controller.nodeReceipts.enabled=true reaches Active with fresh authenticated receipt"
+
+  # -------------------------------------------------------------------------
+  # Signed controller publication phase (controller.signedPublication.enabled=true):
+  # uninstall warmor-rcp to free host port 9090, generate an Ed25519 keypair
+  # and trust.json, provision separate controller/daemon hostPath directories
+  # on the kind node, explicitly enroll both stores at floor 1, install
+  # warmor-sig, apply a WarmorPolicy, and verify Published + signed envelope +
+  # daemon cold-start verification and metrics.
+  # -------------------------------------------------------------------------
+  echo "--- uninstalling receipts release to free host port 9090"
+  helm uninstall "$RCP_RELEASE" -n "$RCP_NS" --wait --timeout 180s
+
+  SIG_RELEASE="warmor-sig"
+  SIG_NS="warmor-signed-e2e"
+  SIG_CM="${SIG_RELEASE}-signed-policy"
+  SIG_INSTALL_ID="e2e-signed-install"
+  SIG_KEY_ID="e2e-key-1"
+  SIG_ERA="e2e-era-1"
+  SIG_CTL_PATH="/var/lib/warmor-e2e-signed-ctl"
+  SIG_DM_PATH="/var/lib/warmor-e2e-signed-dm"
+  SIG_DIR=$(mktemp -d)
+  openssl genpkey -algorithm ED25519 -out "$SIG_DIR/private-key.pem" >/dev/null 2>&1
+  chmod 0600 "$SIG_DIR/private-key.pem"
+  SIG_PUB_B64=$(openssl pkey -in "$SIG_DIR/private-key.pem" -pubout -outform DER 2>/dev/null \
+    | tail -c 32 | base64 | tr -d '\n')
+  cat >"$SIG_DIR/trust.json" <<EOF
+{"version":1,"target":{"installationID":"${SIG_INSTALL_ID}","namespace":"${SIG_NS}","name":"${SIG_CM}","watchNamespace":"${SIG_NS}"},"era":"${SIG_ERA}","revision":1,"keys":{"${SIG_KEY_ID}":"${SIG_PUB_B64}"}}
+EOF
+
+  kubectl "${KCTX[@]}" create namespace "$SIG_NS"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" create secret generic warmor-sig-signing-key \
+    --from-file=private-key.pem="$SIG_DIR/private-key.pem"
+
+  docker exec "${CLUSTER}-control-plane" sh -c "
+    rm -rf '${SIG_CTL_PATH}' '${SIG_DM_PATH}' &&
+    mkdir -p '${SIG_CTL_PATH}/ledger' '${SIG_DM_PATH}/state' &&
+    chmod 0700 '${SIG_CTL_PATH}/ledger' '${SIG_DM_PATH}/state'
+  "
+  docker cp "$SIG_DIR/trust.json" "${CLUSTER}-control-plane:${SIG_CTL_PATH}/trust.json"
+  docker cp "$SIG_DIR/trust.json" "${CLUSTER}-control-plane:${SIG_DM_PATH}/trust.json"
+  docker exec "${CLUSTER}-control-plane" sh -c "
+    chown -R 1000:1000 '${SIG_CTL_PATH}' &&
+    chmod 0644 '${SIG_CTL_PATH}/trust.json' &&
+    chown -R 0:0 '${SIG_DM_PATH}' &&
+    chmod 0644 '${SIG_DM_PATH}/trust.json'
+  "
+  rm -rf "$SIG_DIR"
+
+  echo "--- enrolling controller publication ledger (UID 1000, floor 1)"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" run enroll-ctl --restart=Never \
+    --image="$CTL_IMAGE" \
+    --overrides="{
+      \"spec\": {
+        \"securityContext\": {\"runAsNonRoot\": true, \"runAsUser\": 1000, \"fsGroup\": 1000},
+        \"containers\": [{
+          \"name\": \"enroll-ctl\",
+          \"image\": \"${CTL_IMAGE}\",
+          \"imagePullPolicy\": \"Never\",
+          \"args\": [
+            \"--configmap-name=${SIG_CM}\",
+            \"--configmap-namespace=${SIG_NS}\",
+            \"--publication-installation=${SIG_INSTALL_ID}\",
+            \"--publication-trust=/var/lib/warmor-publication/trust.json\",
+            \"--publication-ledger=/var/lib/warmor-publication/ledger\",
+            \"--publication-enroll=1\"
+          ],
+          \"volumeMounts\": [{\"name\": \"pub\", \"mountPath\": \"/var/lib/warmor-publication\"}]
+        }],
+        \"volumes\": [{\"name\": \"pub\", \"hostPath\": {\"path\": \"${SIG_CTL_PATH}\", \"type\": \"Directory\"}}]
+      }
+    }"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/enroll-ctl --timeout=120s
+  kubectl "${KCTX[@]}" -n "$SIG_NS" logs pod/enroll-ctl | grep -q "Controller publication ledger enrolled" || {
+    echo "error: enroll-ctl did not log enrollment confirmation" >&2; exit 1; }
+  kubectl "${KCTX[@]}" -n "$SIG_NS" delete pod/enroll-ctl --ignore-not-found
+
+  echo "--- enrolling daemon publication checkpoint store (UID 0, floor 1)"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" run enroll-dm --restart=Never \
+    --image="$IMAGE" \
+    --overrides="{
+      \"spec\": {
+        \"securityContext\": {\"runAsUser\": 0},
+        \"containers\": [{
+          \"name\": \"enroll-dm\",
+          \"image\": \"${IMAGE}\",
+          \"imagePullPolicy\": \"Never\",
+          \"args\": [
+            \"--controller-publication-trust=/var/lib/warmor-publication/trust.json\",
+            \"--controller-publication-state=/var/lib/warmor-publication/state\",
+            \"--controller-publication-installation=${SIG_INSTALL_ID}\",
+            \"--controller-publication-namespace=${SIG_NS}\",
+            \"--controller-publication-name=${SIG_CM}\",
+            \"--controller-publication-watch-namespace=${SIG_NS}\",
+            \"--controller-publication-enroll=1\"
+          ],
+          \"volumeMounts\": [{\"name\": \"pub\", \"mountPath\": \"/var/lib/warmor-publication\"}]
+        }],
+        \"volumes\": [{\"name\": \"pub\", \"hostPath\": {\"path\": \"${SIG_DM_PATH}\", \"type\": \"Directory\"}}]
+      }
+    }"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/enroll-dm --timeout=120s
+  kubectl "${KCTX[@]}" -n "$SIG_NS" logs pod/enroll-dm | grep -q "Signed controller checkpoint enrolled" || {
+    echo "error: enroll-dm did not log enrollment confirmation" >&2; exit 1; }
+  kubectl "${KCTX[@]}" -n "$SIG_NS" delete pod/enroll-dm --ignore-not-found
+
+  echo "--- installing warmor-sig with controller.signedPublication.enabled=true"
+  helm install "$SIG_RELEASE" deploy/helm/warmor/ -n "$SIG_NS" \
+    --set image.repository="$(echo "$IMAGE" | cut -d: -f1)" \
+    --set image.tag="$(echo "$IMAGE" | cut -d: -f2)" \
+    --set image.pullPolicy=Never \
+    --set controller.enabled=true \
+    --set controller.image.repository="$(echo "$CTL_IMAGE" | cut -d: -f1)" \
+    --set controller.image.tag="$(echo "$CTL_IMAGE" | cut -d: -f2)" \
+    --set controller.image.pullPolicy=Never \
+    --set controller.replicas=1 \
+    --set controller.clusterPolicies.enabled=false \
+    --set controller.signedPublication.enabled=true \
+    --set controller.signedPublication.installationID="$SIG_INSTALL_ID" \
+    --set controller.signedPublication.keyID="$SIG_KEY_ID" \
+    --set controller.signedPublication.signingSecretName=warmor-sig-signing-key \
+    --set controller.signedPublication.controllerNode="$NODE_NAME" \
+    --set controller.signedPublication.controllerHostPath="$SIG_CTL_PATH" \
+    --set controller.signedPublication.daemonHostPath="$SIG_DM_PATH" \
+    --wait --timeout 300s
+  kubectl "${KCTX[@]}" -n "$SIG_NS" rollout status "deployment/${SIG_RELEASE}-controller" --timeout=120s
+  kubectl "${KCTX[@]}" -n "$SIG_NS" rollout status "daemonset/${SIG_RELEASE}" --timeout=120s
+
+  echo "--- applying WarmorPolicy e2e-signed-test"
+  kubectl "${KCTX[@]}" -n "$SIG_NS" apply -f - <<'EOF'
+apiVersion: warmor.io/v1alpha1
+kind: WarmorPolicy
+metadata:
+  name: e2e-signed-test
+spec:
+  name: e2e-signed-test
+  version: 1
+  defaultAction: allow
+  rules:
+    - name: block-signed-marker-exec
+      event: process
+      conditions:
+        all:
+          - path: { glob: "/var/tmp/warmor-sig-*" }
+      action: deny
+      reason: "e2e signed publication test rule"
+EOF
+
+  signed_cr_published() {
+    [ "$(kubectl "${KCTX[@]}" -n "$SIG_NS" get warmorpolicy e2e-signed-test -o jsonpath='{.status.phase}' 2>/dev/null)" = "Published" ] &&
+      [ "$(kubectl "${KCTX[@]}" -n "$SIG_NS" get warmorpolicy e2e-signed-test -o jsonpath='{.status.conditions[?(@.type=="Published")].status}' 2>/dev/null)" = "True" ] &&
+      kubectl "${KCTX[@]}" -n "$SIG_NS" get configmap "$SIG_CM" -o jsonpath='{.metadata.annotations.warmor\.io/sources}' 2>/dev/null | grep -q e2e-signed-test &&
+      kubectl "${KCTX[@]}" -n "$SIG_NS" get configmap "$SIG_CM" -o jsonpath='{.data.signed-publication\.json}' 2>/dev/null | grep -q "$SIG_KEY_ID"
+  }
+  echo "--- waiting for WarmorPolicy e2e-signed-test signed publication"
+  wait_for "WarmorPolicy e2e-signed-test signed publication" 300 signed_cr_published
+  SIG_METRICS=$(curl -sf --max-time 5 "http://$NODE_IP:9090/metrics" 2>/dev/null \
+    | grep -E '^warmor_ebpf_loader_status' || true)
+  echo "$SIG_METRICS"
+  echo "$SIG_METRICS" | grep -q '^warmor_ebpf_loader_status 1' || {
+    echo "error: ebpf_loader_status is not 1 with controller.signedPublication.enabled=true" >&2; exit 1; }
+  echo
+  echo "PASS: controller.signedPublication.enabled=true enrolls, signs, publishes, and verifies"
 else
-  echo "ℹ openssl not found; skipping server.enabled, dropSysAdmin, and nodeReceipts smoke phases"
+  echo "ℹ openssl not found; skipping server.enabled, dropSysAdmin, nodeReceipts, and signedPublication smoke phases"
 fi
