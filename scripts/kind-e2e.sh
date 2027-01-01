@@ -50,7 +50,12 @@ collect_diagnostics() {
       --tail=100 --timestamps=true --prefix=true || true
     kubectl "${KCTX[@]}" --request-timeout=10s -n warmor-server-e2e logs \
       -l "app.kubernetes.io/instance=warmor-srv,component=daemon" -c warmor \
-      --tail=100 --timestamps=true --prefix=true || true
+      --tail=-1 --timestamps=true --prefix=true 2>/dev/null \
+      | grep -v '"message":"policy_evaluation"' | tail -n 100 || true
+    if [ -n "${NODE_IP:-}" ]; then
+      curl -sf --max-time 5 "http://$NODE_IP:9090/metrics" 2>/dev/null \
+        | grep '^warmor_agent_registrations_total' || true
+    fi
   fi
 }
 
@@ -562,9 +567,8 @@ EOF
   }
   wait_for "server state PVC to bind" 60 pvc_bound
   daemon_registered() {
-    kubectl "${KCTX[@]}" -n "$SRV_NS" logs -c warmor \
-      -l "app.kubernetes.io/instance=${SRV_RELEASE},component=daemon" 2>/dev/null \
-      | grep -q "Registered with policy server"
+    curl -sf --max-time 5 "http://$NODE_IP:9090/metrics" 2>/dev/null \
+      | grep -Eq '^warmor_agent_registrations_total\{status="success"\} [1-9]'
   }
   wait_for "daemon mTLS registration with warmor-server" 120 daemon_registered
   SRV_POD_IP=$(kubectl "${KCTX[@]}" -n "$SRV_NS" get pod \
