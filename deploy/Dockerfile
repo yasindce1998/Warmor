@@ -33,7 +33,7 @@ RUN apt-get update \
       libc-bin=2.41-12+deb13u6 \
       libc6-dev=2.41-12+deb13u6 \
       libc-dev-bin=2.41-12+deb13u6 \
-      linux-libc-dev=6.12.122-1 \
+      linux-libc-dev=6.12.123-1 \
       passwd=1:4.17.5-0+deb13u1 \
       login.defs=1:4.17.5-0+deb13u1 \
       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
@@ -45,7 +45,7 @@ RUN apt-get update \
  && test "$(dpkg-query -W -f='${Version}' libc-bin)" = '2.41-12+deb13u6' \
  && test "$(dpkg-query -W -f='${Version}' libc6-dev)" = '2.41-12+deb13u6' \
  && test "$(dpkg-query -W -f='${Version}' libc-dev-bin)" = '2.41-12+deb13u6' \
- && test "$(dpkg-query -W -f='${Version}' linux-libc-dev)" = '6.12.122-1' \
+ && test "$(dpkg-query -W -f='${Version}' linux-libc-dev)" = '6.12.123-1' \
  && test "$(dpkg-query -W -f='${Version}' passwd)" = '1:4.17.5-0+deb13u1' \
  && test "$(dpkg-query -W -f='${Version}' login.defs)" = '1:4.17.5-0+deb13u1' \
  && test "$(dpkg-query -W -f='${Version}' zlib1g)" = '1:1.3.dfsg+really1.3.1-1+deb13u1' \
