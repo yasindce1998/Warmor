@@ -326,8 +326,7 @@ EOF
   kubectl "${KCTX[@]}" get poddisruptionbudget "${RELEASE}-controller" \
     -o jsonpath='{.spec.minAvailable}' | grep -qx '1' || {
       echo "error: controller PodDisruptionBudget missing or unexpected minAvailable" >&2; exit 1; }
-  kubectl "${KCTX[@]}" wait --for=condition=Ready pod \
-    -l "app.kubernetes.io/instance=${RELEASE},component=controller" --timeout=120s
+  kubectl "${KCTX[@]}" rollout status "deployment/${RELEASE}-controller" --timeout=120s
 
   echo "--- checking admission webhook rejects invalid WarmorPolicy"
   if kubectl "${KCTX[@]}" apply -f - >/dev/null 2>&1 <<'EOF'
