@@ -302,3 +302,70 @@ func TestLeaderElectionStandbyReadinessAndMetric(t *testing.T) {
 		t.Fatalf("leader metric missing: %s", m.Body.String())
 	}
 }
+
+func TestReleaseLeaseConflictRetry(t *testing.T) {
+	cfg := LeaderElectionConfig{
+		Namespace: "warmor",
+		Name:      DefaultLeaseName,
+		Identity:  "pod-a",
+	}
+
+	t.Run("retries conflict when still holder", func(t *testing.T) {
+		fake := newFakeLeaseServer(t)
+		fake.mu.Lock()
+		fake.rv = 2
+		fake.lease = &leaseObject{
+			APIVersion: "coordination.k8s.io/v1",
+			Kind:       "Lease",
+			Metadata:   ObjectMeta{Name: DefaultLeaseName, Namespace: "warmor", ResourceVersion: "2"},
+			Spec:       leaseSpec{HolderIdentity: "pod-a", LeaseDurationSeconds: 15},
+		}
+		fake.mu.Unlock()
+
+		stale := &leaseObject{
+			Metadata: ObjectMeta{Name: DefaultLeaseName, Namespace: "warmor", ResourceVersion: "1"},
+			Spec:     leaseSpec{HolderIdentity: "pod-a", LeaseDurationSeconds: 15},
+		}
+		if err := releaseLease(context.Background(), fake.client(), cfg, stale); err != nil {
+			t.Fatalf("releaseLease returned error: %v", err)
+		}
+		if got := fake.holder(); got != "" {
+			t.Fatalf("holder = %q, want empty after release retry", got)
+		}
+	})
+
+	t.Run("does not overwrite new holder on conflict", func(t *testing.T) {
+		fake := newFakeLeaseServer(t)
+		fake.mu.Lock()
+		fake.rv = 2
+		fake.lease = &leaseObject{
+			APIVersion: "coordination.k8s.io/v1",
+			Kind:       "Lease",
+			Metadata:   ObjectMeta{Name: DefaultLeaseName, Namespace: "warmor", ResourceVersion: "2"},
+			Spec:       leaseSpec{HolderIdentity: "pod-b", LeaseDurationSeconds: 15},
+		}
+		fake.mu.Unlock()
+
+		stale := &leaseObject{
+			Metadata: ObjectMeta{Name: DefaultLeaseName, Namespace: "warmor", ResourceVersion: "1"},
+			Spec:     leaseSpec{HolderIdentity: "pod-a", LeaseDurationSeconds: 15},
+		}
+		if err := releaseLease(context.Background(), fake.client(), cfg, stale); err != nil {
+			t.Fatalf("releaseLease returned error: %v", err)
+		}
+		if got := fake.holder(); got != "pod-b" {
+			t.Fatalf("holder = %q, want pod-b preserved", got)
+		}
+	})
+
+	t.Run("treats deleted lease as already released", func(t *testing.T) {
+		fake := newFakeLeaseServer(t)
+		stale := &leaseObject{
+			Metadata: ObjectMeta{Name: DefaultLeaseName, Namespace: "warmor", ResourceVersion: "1"},
+			Spec:     leaseSpec{HolderIdentity: "pod-a", LeaseDurationSeconds: 15},
+		}
+		if err := releaseLease(context.Background(), fake.client(), cfg, stale); err != nil {
+			t.Fatalf("releaseLease returned error on missing lease: %v", err)
+		}
+	})
+}

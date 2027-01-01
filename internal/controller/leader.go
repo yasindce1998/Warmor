@@ -308,12 +308,36 @@ func renewOnce(ctx context.Context, client *kube.Client, cfg LeaderElectionConfi
 }
 
 func releaseLease(ctx context.Context, client *kube.Client, cfg LeaderElectionConfig, lease *leaseObject) error {
-	updated := *lease
-	updated.APIVersion = "coordination.k8s.io/v1"
-	updated.Kind = "Lease"
-	updated.Spec.HolderIdentity = ""
-	updated.Spec.LeaseDurationSeconds = 1
-	updated.Spec.AcquireTime = ""
-	updated.Spec.RenewTime = ""
-	return client.Update(ctx, leasePath(cfg.Namespace, cfg.Name), &updated, nil)
+	target := *lease
+	for attempt := 0; attempt < 3; attempt++ {
+		updated := target
+		updated.APIVersion = "coordination.k8s.io/v1"
+		updated.Kind = "Lease"
+		updated.Spec.HolderIdentity = ""
+		updated.Spec.LeaseDurationSeconds = 1
+		updated.Spec.AcquireTime = ""
+		updated.Spec.RenewTime = ""
+		err := client.Update(ctx, leasePath(cfg.Namespace, cfg.Name), &updated, nil)
+		if err == nil || kube.IsNotFound(err) {
+			return nil
+		}
+		if !kube.IsConflict(err) {
+			return err
+		}
+		// A canceled in-flight renewOnce PUT may have committed server-side,
+		// advancing resourceVersion without returning the updated Lease. Re-read
+		// and release only if we still own it.
+		var current leaseObject
+		if getErr := client.Get(ctx, leasePath(cfg.Namespace, cfg.Name), &current); getErr != nil {
+			if kube.IsNotFound(getErr) {
+				return nil
+			}
+			return getErr
+		}
+		if current.Spec.HolderIdentity != cfg.Identity {
+			return nil
+		}
+		target = current
+	}
+	return fmt.Errorf("release leader lease %s/%s: exhausted conflict retries", cfg.Namespace, cfg.Name)
 }
