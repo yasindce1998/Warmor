@@ -454,8 +454,7 @@ EOF
   wait_for "standby leader Lease failover" 90 leader_changed
   NEW_LEADER=$(lease_holder)
   echo "✓ failover leader: $NEW_LEADER"
-  kubectl "${KCTX[@]}" wait --for=condition=Ready pod \
-    -l "app.kubernetes.io/instance=${RELEASE},component=controller" --timeout=120s
+  kubectl "${KCTX[@]}" rollout status "deployment/${RELEASE}-controller" --timeout=120s
   cwp_is_published || { echo "error: ClusterWarmorPolicy lost Published status after failover" >&2; exit 1; }
   kubectl "${KCTX[@]}" delete clusterwarmorpolicy e2e-cluster-test --wait=true
 
