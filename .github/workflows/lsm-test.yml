@@ -31,6 +31,13 @@ on:
       - "tests/integration/kernel_generations_gate_test.go"
       - "tests/integration/run-lsm-hooks.sh"
       - "tests/integration/lsm_hooks_gate_test.go"
+      - "tests/integration/run-phase3-vm.sh"
+      - "tests/integration/phase3_vm_gate_test.go"
+      - "internal/agentstore/**"
+      - "internal/crypto/assignment/**"
+      - "internal/crypto/publication/**"
+      - "internal/policyhost/**"
+      - "cmd/warmor-policy-host/**"
       - "tests/integration/run-vm.sh"
       - "tests/integration/check-release-bpf-inputs.sh"
       - "tests/integration/workflow_test.go"
@@ -64,6 +71,13 @@ on:
       - "tests/integration/kernel_generations_gate_test.go"
       - "tests/integration/run-lsm-hooks.sh"
       - "tests/integration/lsm_hooks_gate_test.go"
+      - "tests/integration/run-phase3-vm.sh"
+      - "tests/integration/phase3_vm_gate_test.go"
+      - "internal/agentstore/**"
+      - "internal/crypto/assignment/**"
+      - "internal/crypto/publication/**"
+      - "internal/policyhost/**"
+      - "cmd/warmor-policy-host/**"
       - "tests/integration/run-vm.sh"
       - "tests/integration/check-release-bpf-inputs.sh"
       - "tests/integration/workflow_test.go"
@@ -339,9 +353,8 @@ jobs:
     name: Required generation verifier/outcomes (${{ matrix.version }})
     runs-on: ubuntu-24.04
     needs: [unit-tests, bpf-compile, ima-kernel]
-    # +5m over the original 25m covers the added 300s lsm-hooks host deadline
-    # with the same margin; guest/phase timeouts are unchanged.
-    timeout-minutes: 30
+    # +5m over 30m covers the Phase 3.1/3.2/3.3 real BPF-LSM VM acceptance suite.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -386,6 +399,8 @@ jobs:
           go test -race -count=1 -run '^TestGenerationDaemonGate' ./tests/integration
           bash -n tests/integration/run-lsm-hooks.sh
           go test -race -count=1 -run '^TestLSMHooksGate' ./tests/integration
+          bash -n tests/integration/run-phase3-vm.sh
+          go test -race -count=1 -run '^TestPhase3VMGate' ./tests/integration
       - name: Verify checked-in BPF inputs match the release revision
         run: bash tests/integration/check-release-bpf-inputs.sh "$GITHUB_SHA"
       - name: Require actual non-skipped generation, legacy and integrity outcomes in VM
@@ -403,6 +418,11 @@ jobs:
           KERNEL: ${{ github.workspace }}/kernel-out/vmlinuz
           EXPECT_KERNEL_MINOR: ${{ matrix.minor }}
         run: bash tests/integration/run-lsm-hooks.sh
+      - name: Require Phase 3.1/3.2/3.3 real BPF-LSM VM acceptance (refusal guards intact)
+        env:
+          KERNEL: ${{ github.workspace }}/kernel-out/vmlinuz
+          EXPECT_KERNEL_MINOR: ${{ matrix.minor }}
+        run: bash tests/integration/run-phase3-vm.sh
       - name: Retain exact inputs and VM verdict evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -416,5 +436,6 @@ jobs:
             tests/integration/artifacts/generations.*/generations-status.txt
             tests/integration/artifacts/generation-daemon.*/**
             tests/integration/artifacts/lsm-hooks.*/**
+            tests/integration/artifacts/phase3-vm.*/**
           if-no-files-found: error
           retention-days: 14

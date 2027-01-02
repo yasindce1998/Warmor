@@ -13,6 +13,7 @@ case "$PHASE" in
   outcomes) LIMIT=360s ;;
   generations) LIMIT=420s ;;
   generation-daemon) LIMIT=480s ;;
+  phase3-vm) LIMIT=480s ;;
   *) echo "error: unknown VM phase $PHASE" >&2; exit 2 ;;
 esac
 LOG="$ARTIFACTS/$PHASE.log"
